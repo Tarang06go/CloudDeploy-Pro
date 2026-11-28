@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Local attestations can change the manifest digest on a cached rebuild.
+# Stable digests let Compose keep healthy services and MediaLab keep its release.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 existing=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' clouddeploy-pro-gateway 2>/dev/null || true)
 if [[ -n "$existing" && -z "${COMPOSE_PROJECT_NAME:-}" ]]; then
   owner=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' clouddeploy-pro-gateway)
