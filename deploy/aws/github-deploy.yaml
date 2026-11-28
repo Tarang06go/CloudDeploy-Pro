@@ -17,10 +17,10 @@ Parameters:
     Default: clouddeploy-ecr
   GitHubOrg:
     Type: String
-    Description: GitHub organization or user
+    Description: Owner segment from the GitHub OIDC sub_claim_prefix, including @owner-id for immutable subjects
   GitHubRepo:
     Type: String
-    Description: GitHub repository name (e.g., clouddeploy-pro)
+    Description: Repository segment from the OIDC sub_claim_prefix, including @repo-id for immutable subjects
   StackName:
     Type: String
     Default: clouddeploy-pro

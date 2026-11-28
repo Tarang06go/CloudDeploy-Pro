@@ -39,7 +39,14 @@ case "${1:-}" in
     # dedicated OIDC/budget stacks explicitly. Shared identity providers stay.
     instance=$(resource "$platform" Instance AWS::EC2::Instance)
     bucket=$(resource "$jobs" Images AWS::S3::Bucket)
-    resource "$registry" Repository AWS::ECR::Repository >/dev/null
+    zip_bucket=$(aws cloudformation describe-stacks --stack-name "$jobs" \
+      --query "Stacks[0].Parameters[?ParameterKey=='WorkerZipBucket'].ParameterValue | [0]" --output text)
+    if [[ -n "$zip_bucket" && "$zip_bucket" != None ]]; then
+      artifact_stack=${ARTIFACT_STACK:-clouddeploy-artifact}
+      [[ "$(resource "$artifact_stack" Artifacts AWS::S3::Bucket)" == "$zip_bucket" ]] || exit 1
+    else
+      resource "$registry" Repository AWS::ECR::Repository >/dev/null
+    fi
     if [[ -n "${OIDC_STACK:-}" ]]; then resource "$OIDC_STACK" GitHubDeployRole AWS::IAM::Role >/dev/null; fi
     if [[ -n "${BUDGET_STACK:-}" ]]; then resource "$BUDGET_STACK" DemoBudget AWS::Budgets::Budget >/dev/null; fi
     if [[ -n "${OIDC_STACK:-}" ]]; then delete_stack "$OIDC_STACK"; fi
@@ -52,7 +59,13 @@ case "${1:-}" in
     aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$account"
     aws s3 rm "s3://$bucket/" --recursive --only-show-errors --region "$AWS_REGION"
     aws s3api delete-bucket --bucket "$bucket" --expected-bucket-owner "$account"
-    delete_stack "$registry"
+    if [[ -n "${artifact_stack:-}" ]]; then
+      aws s3api head-bucket --bucket "$zip_bucket" --expected-bucket-owner "$account"
+      aws s3 rm "s3://$zip_bucket/" --recursive --only-show-errors
+      delete_stack "$artifact_stack"
+    else
+      delete_stack "$registry"
+    fi
     aws ssm delete-parameter --name "/$platform/admin-password"
     if [[ -n "${BUDGET_STACK:-}" ]]; then delete_stack "$BUDGET_STACK"; fi
     ;;

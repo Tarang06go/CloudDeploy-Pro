@@ -46,6 +46,20 @@ COPY --from=production /app/node_modules ${LAMBDA_TASK_ROOT}/node_modules
 COPY --from=production /app/packages ${LAMBDA_TASK_ROOT}/packages
 CMD ["packages/jobs/dist/handler.handler"]
 
+FROM deps AS job-zip-deps
+WORKDIR /worker
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/jobs/package.json packages/jobs/
+RUN node -e "const fs=require('fs'),yaml=require('/app/node_modules/yaml'),f='pnpm-lock.yaml',lock=yaml.parse(fs.readFileSync(f,'utf8')); for(const name of Object.keys(lock.importers)) if(!['.','packages/contracts','packages/jobs'].includes(name)) delete lock.importers[name]; fs.writeFileSync(f,yaml.stringify(lock))"
+RUN pnpm install --prod --frozen-lockfile --offline
+COPY --from=build /app/packages/contracts/dist packages/contracts/dist
+COPY --from=build /app/packages/jobs/dist packages/jobs/dist
+RUN node --input-type=module -e "import sharp from 'sharp'; import {handler} from './packages/jobs/dist/handler.js'; await sharp({create:{width:2,height:2,channels:3,background:'red'}}).png().toBuffer(); await handler({Records:[]})"
+
+FROM scratch AS job-zip-files
+COPY --from=job-zip-deps /worker/ /
+
 FROM base AS medialab
 COPY apps/medialab /app/medialab
 COPY --from=build /app/packages/sdk/dist/index.js /app/medialab/public/sdk.js

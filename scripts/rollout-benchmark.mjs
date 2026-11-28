@@ -6,9 +6,11 @@ import { setTimeout as delay } from "node:timers/promises";
 const base = process.env.TEST_API_URL ?? "http://127.0.0.1:3001";
 const compose = process.env.COMPOSE_PROJECT_NAME;
 if (!compose) throw Error("Set COMPOSE_PROJECT_NAME to the disposable local stack to restart its executor");
+let cookie;
 async function api(path, method = "GET", body) {
-  const response = await fetch(base + path,{method,headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const response = await fetch(base + path,{method,headers:{"content-type":"application/json", ...(cookie ? {cookie} : {})},body:JSON.stringify(body)});
   assert.ok(response.ok,method+" "+path+" returned "+response.status);
+  if (path === "/auth/login") cookie = response.headers.get("set-cookie")?.split(";")[0];
   return response.json();
 }
 async function until(query, timeout=180000) {
@@ -20,7 +22,8 @@ async function until(query, timeout=180000) {
   }
   throw Error("Timed out waiting for "+query.toString());
 }
-const created = await api("/projects","POST",{name:"bench-"+randomUUID().slice(0,8),source:{type:"image",image:"traefik/whoami:v1.11"},containerPort:80,healthCheckPath:"/"});
+if (process.env.TEST_ADMIN_PASSWORD) await api("/auth/login","POST",{password:process.env.TEST_ADMIN_PASSWORD});
+const created = await api("/projects","POST",{name:process.env.BENCH_PROJECT_NAME || "bench-"+randomUUID().slice(0,8),source:{type:"image",image:"traefik/whoami:v1.11"},containerPort:80,healthCheckPath:"/"});
 const path="/projects/"+created.project.id, url=created.project.url;
 async function settled(id) {
   return until(async()=>{const d=await api("/deployments/"+id);return ["live","failed"].includes(d.status)&&d;});

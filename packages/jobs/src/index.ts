@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import {
   DynamoDBDocumentClient,
@@ -69,6 +70,19 @@ export function clients(env = process.env) {
 }
 export class ThumbnailJobs {
   constructor(readonly resources = clients()) {}
+  private async writeSubmission(command: TransactWriteCommand) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.resources.ddb.send(command);
+      } catch (error) {
+        const failure = error as { name?: string; CancellationReasons?: { Code?: string }[] };
+        const conflict = failure.name === 'TransactionCanceledException' &&
+          failure.CancellationReasons?.some(reason => reason.Code === 'TransactionConflict');
+        if (!conflict || attempt >= 6) throw error;
+        await delay((1 + Math.random()) * 25 * 2 ** attempt);
+      }
+    }
+  }
   async get(key: JobKey): Promise<Job | undefined> {
     const { ddb, table } = this.resources;
     return (await ddb.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: true })))
@@ -89,11 +103,12 @@ export class ThumbnailJobs {
       updatedAt: now,
       expires: Math.floor(Date.now() / 1000) + 7 * 86400,
     };
-    const { ddb, table, signer, bucket } = this.resources;
+    const { table, signer, bucket } = this.resources;
     let stored = job;
     try {
-      await ddb.send(
+      await this.writeSubmission(
         new TransactWriteCommand({
+          ClientRequestToken: randomUUID(),
           TransactItems: [
             {
               Put: { TableName: table, Item: job, ConditionExpression: 'attribute_not_exists(id)' },

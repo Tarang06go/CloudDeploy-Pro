@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private same-region staging bucket for Lambda ZIP packages
+Resources:
+  Artifacts:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      LifecycleConfiguration: {Rules: [{Id: ExpirePackages, Status: Enabled, ExpirationInDays: 7}]}
+Outputs:
+  Bucket: {Value: !Ref Artifacts}

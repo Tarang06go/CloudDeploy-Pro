@@ -3,13 +3,25 @@ Description: Private thumbnail storage, queue, state and bounded image processin
 Parameters:
   WorkerImageUri:
     Type: String
-    AllowedPattern: '.+@sha256:[a-f0-9]{64}'
+    Default: ''
+    AllowedPattern: '^$|.+@sha256:[a-f0-9]{64}'
+  WorkerZipBucket: {Type: String, Default: ''}
+  WorkerZipKey: {Type: String, Default: ''}
   HostRoleArn:
     Type: String
     Description: HostRoleArn output from the platform stack
   MediaLabOrigin:
     Type: String
     Default: http://localhost:8001
+Rules:
+  WorkerPackage:
+    Assertions:
+      - Assert: !Or
+          - !And [!Not [!Equals [!Ref WorkerImageUri, '']], !Equals [!Ref WorkerZipBucket, ''], !Equals [!Ref WorkerZipKey, '']]
+          - !And [!Equals [!Ref WorkerImageUri, ''], !Not [!Equals [!Ref WorkerZipBucket, '']], !Not [!Equals [!Ref WorkerZipKey, '']]]
+        AssertDescription: Supply either an image digest or both ZIP bucket and key.
+Conditions:
+  UseZip: !Equals [!Ref WorkerImageUri, '']
 Resources:
   Images:
     Type: AWS::S3::Bucket
@@ -105,9 +117,11 @@ Resources:
   Worker:
     Type: AWS::Lambda::Function
     Properties:
-      PackageType: Image
+      PackageType: !If [UseZip, Zip, Image]
+      Runtime: !If [UseZip, nodejs22.x, !Ref 'AWS::NoValue']
+      Handler: !If [UseZip, packages/jobs/dist/handler.handler, !Ref 'AWS::NoValue']
       Architectures: [x86_64]
-      Code: {ImageUri: !Ref WorkerImageUri}
+      Code: !If [UseZip, {S3Bucket: !Ref WorkerZipBucket, S3Key: !Ref WorkerZipKey}, {ImageUri: !Ref WorkerImageUri}]
       Role: !GetAtt WorkerRole.Arn
       MemorySize: 512
       Timeout: 30
