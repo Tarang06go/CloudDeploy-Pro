@@ -1,6 +1,6 @@
 # CloudDeploy Pro
 
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) ![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900?logo=awslambda&logoColor=white)
+[![CI](https://github.com/Tarang06go/CloudDeploy-Pro/actions/workflows/ci.yml/badge.svg)](https://github.com/Tarang06go/CloudDeploy-Pro/actions/workflows/ci.yml) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) ![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900?logo=awslambda&logoColor=white)
 
 Deploy stateless Docker applications under continuous traffic and run image-processing jobs through the same project dashboard. MediaLab is the reference client. PostgreSQL owns release state. DynamoDB owns thumbnail state.
 
@@ -61,7 +61,9 @@ The rollout benchmark restarts the selected stack's executor. Run it on a dispos
 
 ## AWS verification
 
-The Sydney preflight verified identity, regional service reads, all five CloudFormation templates and an EC2 launch dry run. End-to-end cloud timings, deployed URLs and hosted CI results are pending.
+The Sydney preflight verified identity, regional service reads, all five CloudFormation templates and an EC2 launch dry run. End-to-end AWS timings and deployed URLs are pending.
+
+**Hosted CI.** On an Ubuntu GitHub Actions runner, the Docker integration suite sampled 374 HTTP responses across healthy rollout, rejected candidate, rollback and executor restart with zero errors. Rollback took 924 ms. The same runner processed eight thumbnails in 1.153 seconds using Moto; duplicate replay kept the completed job at one attempt. [Verified workflow run](https://github.com/Tarang06go/CloudDeploy-Pro/actions/runs/46176932900)
 
 ## Results suitable for a résumé
 
