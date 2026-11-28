@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { ReleaseChart, JobFlow, Metric } from './telemetry';
 import { useEffect, useRef, useState } from 'react';
 import type { DeploymentView, JobView, ProjectView } from '@cloud-platform/contracts';
 import {
@@ -80,7 +81,7 @@ function Stats({ items }: { items: [string, string | number, string][] }) {
       {items.map(([label, value, unit]) => (
         <div key={label}>
           <small>{label}</small>
-          <strong>{value}</strong>
+          <Metric value={value} />
           <span>{unit}</span>
         </div>
       ))}
@@ -221,7 +222,11 @@ export default function Workspace({ section }: { section: string }) {
             {error} <button onClick={() => setSeq(seq + 1)}>Retry</button>
           </p>
         )}
-        {!loaded && !error && <p role="status">Connecting to workspace…</p>}
+        {!loaded && !error && (
+          <div className="loading-strip" role="status">
+            Connecting to workspace…
+          </div>
+        )}
         {loaded && (
           <>
             {section === 'Overview' && (
@@ -250,22 +255,7 @@ export default function Workspace({ section }: { section: string }) {
                       <h2>Release activity</h2>
                       <small>Last 7 days</small>
                     </div>
-                    <div className="bars">
-                      {counts.map((c) => (
-                        <div key={c.label}>
-                          <b>{c.value}</b>
-                          <i
-                            style={{
-                              height:
-                                3 +
-                                (c.value / Math.max(1, ...counts.map((x) => x.value))) * 76 +
-                                'px',
-                            }}
-                          />
-                          <small>{c.label}</small>
-                        </div>
-                      ))}
-                    </div>
+                    <ReleaseChart days={counts} />
                   </article>
                   <article className="panel">
                     <div className="paneltitle">
@@ -366,6 +356,7 @@ export default function Workspace({ section }: { section: string }) {
                     <h2>MediaLab playground</h2>
                     <small>Thumbnail worker</small>
                   </div>
+                  <JobFlow jobs={jobs.map(({ j }) => j)} partial={partialJobs} />
                   {media ? (
                     <Playground url={media.app.url} />
                   ) : (

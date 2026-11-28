@@ -24,6 +24,19 @@ const phases = [
 let active = 0;
 function show(index) {
   active = index;
+  document.querySelector('.traffic-map').dataset.phase = String(index);
+  byId('traffic-live').textContent = [
+    'New release serving',
+    'Previous release serving',
+    'Restored release serving',
+    'Recovered release serving',
+  ][index];
+  byId('traffic-other').textContent = [
+    'Probe passed',
+    'Candidate rejected',
+    'Rollback complete',
+    'Executor restarted',
+  ][index];
   byId('phase').textContent = phases[index][0];
   byId('step-count').textContent = phases[index][1];
   byId('description').textContent = phases[index][2];
@@ -74,3 +87,52 @@ byId('generate').onclick = async () => {
     btn.disabled = false;
   }
 };
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const diagram = document.querySelector('.diagram');
+for (const tab of diagram.querySelectorAll('button[data-flow]')) {
+  tab.onclick = () => {
+    diagram.dataset.flow = tab.dataset.flow;
+    for (const sibling of diagram.querySelectorAll('button'))
+      sibling.setAttribute('aria-pressed', String(sibling === tab));
+    diagram.querySelector('.map-detail').textContent =
+      tab.dataset.flow === 'deploy'
+        ? 'Signed push → executor → health-gated release'
+        : 'Private upload → SQS → parallel Lambda workers';
+  };
+}
+diagram.onpointermove = (event) => {
+  if (reducedMotion.matches || event.pointerType !== 'mouse') return;
+  const rect = diagram.getBoundingClientRect();
+  byId('map-plane').setAttribute(
+    'transform',
+    'translate(' +
+      ((event.clientX - rect.left) / rect.width - 0.5) * 8 +
+      ' ' +
+      ((event.clientY - rect.top) / rect.height - 0.5) * 6 +
+      ')'
+  );
+};
+diagram.onpointerleave = () => byId('map-plane').removeAttribute('transform');
+const stages = [
+  'push → verify HMAC and record the commit SHA',
+  'build → check out the recorded SHA and build its image',
+  'deploy → start the candidate and probe HTTP readiness',
+  'live → commit the route and forward new requests',
+];
+const stageButtons = [...document.querySelectorAll('.pipeline button')];
+stageButtons.forEach(
+  (button, index) =>
+    (button.onclick = () => {
+      stageButtons.forEach((s) => s.setAttribute('aria-pressed', String(s === button)));
+      byId('pipeline-output').textContent = stages[index];
+    })
+);
+const observer = new IntersectionObserver((entries) =>
+  entries.forEach((entry) => {
+    if (entry.isIntersecting) {
+      entry.target.classList.add('reveal');
+      observer.unobserve(entry.target);
+    }
+  })
+);
+document.querySelectorAll('.evidence,.console,.paths').forEach((el) => observer.observe(el));

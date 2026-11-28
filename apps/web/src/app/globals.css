@@ -1,14 +1,14 @@
 :root {
   color-scheme: dark;
-  --bg: #101214;
-  --rail: #151719;
-  --panel: #191c1e;
-  --field: #121516;
-  --ink: #f0f1eb;
-  --muted: #a1a8a7;
-  --line: #343a3b;
-  --accent: #f6bf78;
-  --green: #85d7b2;
+  --bg: #090f20;
+  --rail: #0c1324;
+  --panel: #111b30;
+  --field: #0a1427;
+  --ink: #edf4ff;
+  --muted: #a6b7d3;
+  --line: #283852;
+  --accent: #82b6ff;
+  --green: #70dccf;
   --red: #ff998d;
   --mono: 'IBM Plex Mono', Consolas, monospace;
 }
@@ -21,7 +21,7 @@ html[data-theme='light'] {
   --ink: #202523;
   --muted: #596361;
   --line: #ccd1ca;
-  --accent: #915200;
+  --accent: #2457ba;
   --green: #19694c;
   --red: #a53426;
 }
@@ -83,8 +83,8 @@ button:disabled {
 .primary,
 .new-app > summary,
 button[type='submit'] {
-  background: #f2be7b;
-  color: #21190d;
+  background: #8ab7ff;
+  color: #0b1640;
   border-color: transparent;
   font-weight: 650;
   text-decoration: none;
@@ -138,8 +138,8 @@ time,
 .brandmark {
   display: grid;
   place-items: center;
-  background: #efb873;
-  color: #202019;
+  background: #87aaff;
+  color: #091633;
   width: 28px;
   height: 30px;
   font-size: 27px;
@@ -703,4 +703,156 @@ dialog a {
 .route-lanes .candidate {
   color: var(--muted);
   border-style: dashed;
+}
+html:not([data-theme='light']) .desk {
+  background: radial-gradient(ellipse 65% 250px at 82% 0, #15275195, transparent), var(--bg);
+}
+.brandmark {
+  background: linear-gradient(140deg, #9be7ff, #8298ff 65%, #a58cff);
+}
+.rail nav a[aria-current] {
+  background: linear-gradient(100deg, #4877ee27, transparent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.stats > div {
+  position: relative;
+}
+.stats > div::before {
+  content: '';
+  display: block;
+  width: 23px;
+  height: 2px;
+  background: var(--metric, var(--accent));
+  margin-bottom: 6px;
+}
+.stats > div:nth-child(2) {
+  --metric: #a99bff;
+}
+.stats > div:nth-child(3) {
+  --metric: #6bd9ee;
+}
+.stats > div:nth-child(4) {
+  --metric: #73a3f8;
+}
+.release-chart svg {
+  display: block;
+  width: 100%;
+  height: 105px;
+}
+.day-selector {
+  display: flex;
+  justify-content: space-between;
+}
+.day-selector button {
+  font: 11px var(--mono);
+  padding: 4px;
+  color: var(--muted);
+  border: 0;
+  background: none;
+}
+.day-selector button[aria-pressed='true'] {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.release-chart > small {
+  display: block;
+  margin: 9px 3px 0;
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+.job-flow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-bottom: 14px;
+  background: var(--field);
+}
+.job-flow > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px;
+  position: relative;
+  font-size: 13px;
+}
+.job-flow > div + div:before {
+  content: '›';
+  position: absolute;
+  left: -2px;
+  color: var(--muted);
+}
+.job-flow svg {
+  color: var(--accent);
+  flex: none;
+}
+.job-flow small {
+  display: block;
+  font: 10px var(--mono);
+  color: var(--muted);
+}
+.log {
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  font: 12px/1.7 var(--mono);
+  color: var(--green);
+}
+.route-lanes b {
+  color: var(--accent);
+}
+.route-lanes .serving {
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+}
+.loading-strip {
+  padding: 20px;
+  border-radius: 6px;
+  background: linear-gradient(105deg, var(--panel) 30%, var(--line), var(--panel) 70%);
+  background-size: 230% 100%;
+  color: var(--muted);
+}
+@keyframes plot-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes data-in {
+  from {
+    opacity: 0.65;
+    transform: translateY(3px);
+  }
+}
+@keyframes sweep {
+  to {
+    background-position: -180% 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .plot-line {
+    stroke-dasharray: 1;
+    animation: plot-draw 0.7s ease-out;
+  }
+  .metric-change,
+  .desk main {
+    animation: data-in 0.34s ease-out;
+  }
+  .loading-strip {
+    animation: sweep 1.8s infinite;
+  }
+  .status-building,
+  .status-deploying {
+    background: linear-gradient(100deg, transparent, #779aff26, transparent);
+    background-size: 230% 100%;
+    animation: sweep 2s infinite;
+  }
+}
+@media (max-width: 750px) {
+  .job-flow {
+    grid-template-columns: 1fr 1fr;
+  }
+  .job-flow > div:nth-child(3):before {
+    content: none;
+  }
 }

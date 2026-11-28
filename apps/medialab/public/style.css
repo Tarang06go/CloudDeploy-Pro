@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
   font-family: 'DM Sans', Arial, sans-serif;
-  color: #eff1eb;
-  background: #101313;
+  color: #eef4ff;
+  background: #080d1c;
 }
 * {
   box-sizing: border-box;
@@ -21,7 +21,7 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #363c39;
+  border-bottom: 1px solid #293953;
 }
 header strong {
   font-size: 24px;
@@ -32,7 +32,7 @@ header span,
 p,
 #jobs {
   font-size: 14px;
-  color: #a9b2a9;
+  color: #acbad2;
 }
 h1 {
   font:
@@ -47,9 +47,9 @@ h1 {
   gap: 24px;
 }
 section {
-  background: #191d1c;
+  background: #10192b;
   padding: 22px;
-  border: 1px solid #363c39;
+  border: 1px solid #293953;
   border-radius: 12px;
 }
 .heading {
@@ -68,7 +68,7 @@ h2 {
   display: grid;
   place-items: center;
   overflow: hidden;
-  background: #262b29;
+  background: #14213a;
   border-radius: 6px;
 }
 .preview img {
@@ -79,7 +79,7 @@ h2 {
 .preview.empty {
   border: 1px dashed #b4c0b8;
   font-size: 14px;
-  color: #a9b2a9;
+  color: #acbad2;
 }
 .pick,
 button {
@@ -91,7 +91,7 @@ button {
   cursor: pointer;
 }
 .pick {
-  border: 1px solid #445e5e;
+  border: 1px solid #435f88;
   position: relative;
 }
 .pick:focus-within {
@@ -105,9 +105,9 @@ button {
   cursor: pointer;
 }
 button {
-  color: #211c16;
-  background: #edbd80;
-  border: 1px solid #edbd80;
+  color: #0a1935;
+  background: #94b9ff;
+  border: 1px solid #94b9ff;
 }
 button:disabled {
   opacity: 0.6;
@@ -117,14 +117,14 @@ p {
   min-height: 18px;
 }
 a {
-  color: #92d5b1;
+  color: #9ed6ff;
 }
 .history {
   margin: 24px 0 45px;
 }
 .text {
   background: none;
-  color: #92d5b1;
+  color: #9ed6ff;
   border: 0;
   padding: 4px;
   margin: 0;
@@ -135,7 +135,7 @@ ul {
 }
 li {
   padding: 12px 0;
-  border-top: 1px solid #363c39;
+  border-top: 1px solid #293953;
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -177,7 +177,7 @@ li {
   padding: 15px;
 }
 .embedded {
-  background: #191d1c;
+  background: #10192b;
 }
 
 body.embedded[data-theme='light'] {

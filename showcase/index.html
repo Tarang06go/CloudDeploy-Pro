@@ -42,54 +42,166 @@
             >
           </div>
         </div>
-        <figure class="diagram">
+        <figure class="diagram" data-flow="deploy">
           <figcaption>
-            <span><i class="cross">✣</i> Platform topology</span><small>System diagram</small>
+            <span><i class="signal"></i> System topology</span><small>Interactive schematic</small>
           </figcaption>
-          <svg
-            viewBox="0 0 500 310"
-            role="img"
-            aria-label="Ingress routes requests to a serving release. A separate compute queue dispatches background workers."
-          >
+          <svg id="network-map" viewBox="0 0 550 330" role="img" aria-labelledby="map-title">
+            <title id="map-title">
+              Deployment controller and queue workers on an illustrated circuit board
+            </title>
             <defs>
-              <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-                <path d="M20 0H0V20" fill="none" stroke="#343b39" stroke-width=".6" />
+              <pattern id="dotfield" width="14" height="14" patternUnits="userSpaceOnUse">
+                <circle cx="1" cy="1" r=".8" fill="#496182" />
               </pattern>
-              <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse">
-                <path d="M0 7l7-7" stroke="#cca267" stroke-width=".9" />
-              </pattern>
+              <linearGradient id="surface" x2="1" y2="1" gradientUnits="objectBoundingBox">
+                <stop stop-color="#76c4ff" />
+                <stop offset=".48" stop-color="#465dca" />
+                <stop offset="1" stop-color="#7953d8" />
+              </linearGradient>
+              <radialGradient id="halo">
+                <stop stop-color="#3a56cf" stop-opacity=".45" />
+                <stop offset="1" stop-color="#122046" stop-opacity="0" />
+              </radialGradient>
+              <filter id="glow" x="-100%" y="-100%" width="300%" height="300%">
+                <feGaussianBlur stdDeviation="3" />
+              </filter>
             </defs>
-            <rect width="500" height="310" fill="url(#grid)" />
-            <g stroke-linejoin="round">
-              <g stroke="#7b9d91" fill="#1c302a">
-                <path d="m64 213 145-72 142 64-146 75z" />
-                <path d="m64 213 141 67 146-75v12l-146 75-141-68z" fill="#12211c" />
+            <rect width="550" height="330" fill="url(#dotfield)" />
+            <ellipse cx="276" cy="155" rx="230" ry="145" fill="url(#halo)" />
+            <g id="map-plane">
+              <g class="wire edge">
+                <path d="M26 188h56l45-29h56l57-36" fill="none" stroke-width="1.6" />
+                <path
+                  class="packet"
+                  d="M26 188h56l45-29h56l57-36"
+                  pathLength="100"
+                  fill="none"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-dasharray="4 96"
+                  stroke-dashoffset="0"
+                />
               </g>
-              <g stroke="#9faca4" fill="#303732">
-                <path d="m64 154 145-72 142 64-146 75z" />
-                <path d="m64 154 141 67 146-75v12l-146 75-141-68z" fill="#191f1c" />
+              <g class="wire edge">
+                <path d="M80 248h42l64-42h34l43-28" fill="none" stroke-width="1.6" />
+                <path
+                  class="packet"
+                  d="M80 248h42l64-42h34l43-28"
+                  pathLength="100"
+                  fill="none"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-dasharray="4 96"
+                  stroke-dashoffset="13"
+                />
               </g>
-              <g stroke="#ecc18a" fill="#493a28">
-                <path d="m64 91 145-72 142 64-146 75z" />
-                <path d="m64 91 145-72 142 64-146 75z" fill="url(#hatch)" />
-                <path d="m64 91 141 67 146-75v12l-146 75-141-68z" fill="#30281e" />
+              <g class="wire worker">
+                <path d="M276 219l65 40h42l50 32h54" fill="none" stroke-width="1.6" />
+                <path
+                  class="packet"
+                  d="M276 219l65 40h42l50 32h54"
+                  pathLength="100"
+                  fill="none"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-dasharray="4 96"
+                  stroke-dashoffset="26"
+                />
               </g>
-              <g fill="none" stroke="#84918b" stroke-dasharray="3 5">
-                <path d="M64 103v49m0 15v44m141-42v49m0 16v44m146-182v47m0 16v45" />
+              <g class="wire worker">
+                <path d="M317 190l46 28h50l43-28h67" fill="none" stroke-width="1.6" />
+                <path
+                  class="packet"
+                  d="M317 190l46 28h50l43-28h67"
+                  pathLength="100"
+                  fill="none"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-dasharray="4 96"
+                  stroke-dashoffset="39"
+                />
               </g>
-              <g stroke="#c3b29a" fill="none">
-                <path d="M276 59h80l13-13h22M292 122h71l9-9h19M284 188h73l15-14h19" />
+              <g class="wire worker">
+                <path d="M335 156l55 34h62l36-24h48" fill="none" stroke-width="1.6" />
+                <path
+                  class="packet"
+                  d="M335 156l55 34h62l36-24h48"
+                  pathLength="100"
+                  fill="none"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-dasharray="4 96"
+                  stroke-dashoffset="52"
+                />
               </g>
-              <g fill="#e1e5dc" font-family="monospace" font-size="12">
-                <text x="396" y="49">Ingress</text>
-                <text x="396" y="116">Runtime</text>
-                <text x="396" y="177">Workers</text>
+              <g class="wire edge">
+                <path d="M311 106l61-39h51l44-28h52" fill="none" stroke-width="1.6" />
+                <path
+                  class="packet"
+                  d="M311 106l61-39h51l44-28h52"
+                  pathLength="100"
+                  fill="none"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-dasharray="4 96"
+                  stroke-dashoffset="65"
+                />
               </g>
+              <g class="wire edge">
+                <path d="M82 80l51 31h46l42 26" fill="none" stroke-width="1.6" />
+                <path
+                  class="packet"
+                  d="M82 80l51 31h46l42 26"
+                  pathLength="100"
+                  fill="none"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                  stroke-dasharray="4 96"
+                  stroke-dashoffset="78"
+                />
+              </g>
+              <g transform="translate(268 212)">
+                <path d="M-82 0 0-47 82 0 0 47Z" fill="#18315e" stroke="#567fce" />
+                <path d="m-82 0 82 47 82-47v8L0 56-82 8Z" fill="#0c1834" stroke="#567fce" />
+              </g>
+              <g transform="translate(268 180)">
+                <path d="M-82 0 0-47 82 0 0 47Z" fill="#294e93" stroke="#70a4ff" />
+                <path d="m-82 0 82 47 82-47v8L0 56-82 8Z" fill="#15264d" stroke="#70a4ff" />
+              </g>
+              <g transform="translate(268 148)">
+                <path d="M-82 0 0-47 82 0 0 47Z" fill="url(#surface)" stroke="#9caeff" />
+                <path d="m-82 0 82 47 82-47v8L0 56-82 8Z" fill="#202d6d" stroke="#9caeff" />
+                <g transform="matrix(1 .57 -1 .57 0 0)" fill="none" stroke="#e0f4ff">
+                  <rect x="-29" y="-29" width="58" height="58" rx="8" stroke-width="1.5" />
+                  <path d="M-14 8 0-14 14 8H-14Zm7 5h14" stroke-width="3.5" />
+                </g>
+              </g>
+              <g class="map-label">
+                <text x="23" y="65">01 / SOURCE</text>
+                <text x="18" y="211">02 / INGRESS</text>
+                <text x="413" y="19">03 / RELEASE</text>
+                <text x="411" y="315">04 / WORKERS</text>
+              </g>
+              <circle cx="26" cy="188" r="4" fill="#84dbff" />
+              <circle cx="26" cy="188" r="8" fill="none" stroke="#535faf" />
+              <circle cx="82" cy="80" r="4" fill="#84dbff" />
+              <circle cx="82" cy="80" r="8" fill="none" stroke="#535faf" />
+              <circle cx="519" cy="39" r="4" fill="#84dbff" />
+              <circle cx="519" cy="39" r="8" fill="none" stroke="#535faf" />
+              <circle cx="487" cy="291" r="4" fill="#84dbff" />
+              <circle cx="487" cy="291" r="8" fill="none" stroke="#535faf" />
+              <circle cx="523" cy="190" r="4" fill="#84dbff" />
+              <circle cx="523" cy="190" r="8" fill="none" stroke="#535faf" />
+              <circle cx="536" cy="166" r="4" fill="#84dbff" />
+              <circle cx="536" cy="166" r="8" fill="none" stroke="#535faf" />
             </g>
           </svg>
-          <div class="legend">
-            <span><i></i> Deployment</span><span><i></i> Compute</span>
+          <div class="map-tabs" aria-label="Inspect execution path">
+            <button data-flow="deploy" aria-pressed="true">Deployment path</button
+            ><button data-flow="compute" aria-pressed="false">Compute path</button>
           </div>
+          <p class="map-detail" aria-live="polite">Signed push → executor → health-gated release</p>
         </figure>
       </section>
       <section id="evidence" class="evidence">
@@ -133,6 +245,10 @@
                 <h3 id="phase"></h3>
               </div>
               <code id="step-count"></code>
+            </div>
+            <div class="traffic-map" aria-label="Recorded release routing">
+              <span>Gateway</span><i></i><span id="traffic-live">Serving release</span
+              ><span id="traffic-other">Candidate</span>
             </div>
             <div class="steps" id="steps"></div>
             <div class="play-foot">
@@ -191,7 +307,14 @@
               GitHub pushes enter a signed webhook inbox. The executor builds the exact commit and
               probes its candidate before the gateway switches traffic.
             </p>
-            <code>GitHub → Executor → Gateway</code>
+            <div class="pipeline" aria-label="Explore deployment stages">
+              <button aria-pressed="true">GitHub</button><button aria-pressed="false">Build</button
+              ><button aria-pressed="false">Deploy</button
+              ><button aria-pressed="false">Live</button>
+            </div>
+            <samp id="pipeline-output" aria-live="polite"
+              >push → verify HMAC and record the commit SHA</samp
+            >
           </article>
           <article>
             <small>02 / Background compute</small>
@@ -200,7 +323,11 @@
               Signed uploads land in S3. SQS dispatches Lambda workers, while DynamoDB records
               leases, attempts and results for each job.
             </p>
-            <code>S3 → SQS → Lambda → DynamoDB</code>
+            <div class="queue-map">
+              <span>S3 input</span><b>→</b><span>SQS</span><b>⇉</b
+              ><span class="workers">λ &nbsp; λ</span>
+            </div>
+            <samp>Parallel workers → conditional DynamoDB updates</samp>
           </article>
         </div>
       </section>
