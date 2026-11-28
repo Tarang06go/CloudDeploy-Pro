@@ -1,50 +1,40 @@
 #!/bin/bash
-# Starts the platform on the EC2 instance (run by clouddeploy-pro.service on boot).
-# The domain and admin password come from SSM Parameter Store; Caddy serves
-# https://$DOMAIN and apps on https://<project>.$DOMAIN.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/../.."
-
-token=$(curl -sf -X PUT http://169.254.169.254/latest/api/token \
-  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
-AWS_REGION=$(curl -sf -H "X-aws-ec2-metadata-token: $token" \
-  http://169.254.169.254/latest/meta-data/placement/region)
-export AWS_REGION
-
-# The AWS CLI runs in a container on the host network: instance metadata
-# allows one network hop, so app containers cannot reach the instance role.
-parameter() {
-  docker run --rm --network host -e AWS_REGION docker.io/amazon/aws-cli:2.27.50 \
-    ssm get-parameter --name "$1" --with-decryption --query Parameter.Value --output text
-}
-DOMAIN=$(parameter /clouddeploy-pro/domain)
-if ! ADMIN_PASSWORD=$(parameter /clouddeploy-pro/admin-password); then
-  echo "Create the SecureString parameter /clouddeploy-pro/admin-password first." >&2
-  exit 1
-fi
-
-# Session cookies stay valid across restarts: keep the signing key on disk.
-secret_file=/var/lib/clouddeploy-pro/session-secret
-if [ ! -s "$secret_file" ]; then
-  install -d -m 700 "$(dirname "$secret_file")"
-  (umask 077 && openssl rand -hex 32 > "$secret_file")
-fi
-
-export DOMAIN ADMIN_PASSWORD
-SESSION_SECRET=$(cat "$secret_file")
-export SESSION_SECRET
-export SECURE_COOKIES=true
-export APP_PUBLIC_HOST="$DOMAIN"
-# Apps get https://<project>.$DOMAIN (DNS: a wildcard record *.$DOMAIN).
-export APP_DOMAIN="$DOMAIN"
-export WEB_ORIGIN="https://$DOMAIN"
+source /etc/clouddeploy-pro/settings
+export AWS_REGION DOMAIN NODE_ENV=production
+aws_host() { docker run --rm --network host -e AWS_REGION amazon/aws-cli:2.27.50 "$@"; }
+ADMIN_PASSWORD=$(aws_host ssm get-parameter --with-decryption --name "/$STACK_NAME/admin-password" --query Parameter.Value --output text)
+install -d -m 700 /var/lib/clouddeploy-pro
+for key in session-secret postgres-password; do
+  file=/var/lib/clouddeploy-pro/$key
+  if [[ ! -s "$file" ]]; then openssl rand -hex 32 > "$file"; fi
+done
+SESSION_SECRET=$(cat /var/lib/clouddeploy-pro/session-secret)
+POSTGRES_PASSWORD=$(cat /var/lib/clouddeploy-pro/postgres-password)
+export ADMIN_PASSWORD SESSION_SECRET POSTGRES_PASSWORD
+export APP_MEMORY_MB=256 MAX_PROJECTS=5 DATABASE_POOL_MAX=5 AUTO_STOP_IDLE_MINUTES=30
+export APP_DOMAIN="$DOMAIN" APP_PUBLIC_HOST=localhost WEB_ORIGIN=http://localhost:3000 SECURE_COOKIES=false
 export NEXT_PUBLIC_API_BASE_URL=/api
-export NODE_ENV=production
-# A free-tier instance has 1 GiB of memory: keep apps small and few.
-export APP_MEMORY_MB="${APP_MEMORY_MB:-256}"
-export MAX_PROJECTS="${MAX_PROJECTS:-5}"
-export AUTO_STOP_IDLE_MINUTES="${AUTO_STOP_IDLE_MINUTES:-30}"
-export DATABASE_POOL_MAX=5
-
-docker compose -f docker-compose.yaml -f deploy/aws/compose.proxy.yaml up -d --build --remove-orphans
-docker image prune -f
+files=(-f docker-compose.yaml)
+if [[ -n "$DOMAIN" ]]; then
+  export APP_PUBLIC_HOST="$DOMAIN" WEB_ORIGIN="https://$DOMAIN" SECURE_COOKIES=true
+  files+=(-f deploy/aws/compose.proxy.yaml)
+fi
+if [[ -e /etc/clouddeploy-pro/jobs-enabled ]]; then
+  outputs=$(aws_host cloudformation describe-stacks --stack-name "$JOBS_STACK" --query 'Stacks[0].Outputs' --output json)
+  output() { jq -er --arg k "$1" '.[] | select(.OutputKey==$k) | .OutputValue' <<< "$outputs"; }
+  JOBS_BUCKET=$(output Bucket)
+  JOBS_TABLE=$(output Table)
+  JOBS_QUEUE_URL=$(output QueueUrl)
+  output ApiRoleArn > /etc/clouddeploy-pro/jobs-role
+  export JOBS_BUCKET JOBS_TABLE JOBS_QUEUE_URL
+  bash deploy/aws/refresh-credentials.sh
+  install -m 0644 deploy/aws/clouddeploy-credentials.{service,timer} /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now clouddeploy-credentials.timer
+  files+=(-f deploy/aws/compose.jobs.yaml)
+fi
+docker compose "${files[@]}" up -d --build
+curl -fsS --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:3001/health/ready

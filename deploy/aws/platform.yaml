@@ -1,54 +1,50 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  CloudDeploy Pro on one EC2 instance. Docker runs the platform (Compose) and the
-  user apps; apps get https://<project>.<Domain> (add a wildcard DNS record). Sized for the AWS free tier.
-
+  Single-host CloudDeploy Pro with optional HTTPS and Session Manager access.
 Parameters:
   Domain:
     Type: String
     Description: Host name for the dashboard, for example deploy.example.com. Point its DNS A record at the ElasticIp output.
-    AllowedPattern: ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$
+    Default: ''
+    AllowedPattern: ^$|^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$
   InstanceType:
     Type: String
-    Default: t3.micro
-    Description: Free-tier eligible in most Regions (t2.micro in a few).
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small, t3.medium]
   VolumeSize:
     Type: Number
     Default: 20
     MinValue: 12
     MaxValue: 30
-    Description: Root disk in GiB (the free tier covers 30).
+    Description: Encrypted gp3 root disk in GiB.
   RepoUrl:
     Type: String
-    Default: https://github.com/baltej223/clouddeploy-pro.git
+    AllowedPattern: 'https://github\.com/[A-Za-z0-9-]+/clouddeploy-pro(\.git)?'
   Branch:
     Type: String
     Default: main
+    AllowedPattern: '[A-Za-z0-9][A-Za-z0-9._/-]*'
+  JobsStackName:
+    Type: String
+    Default: clouddeploy-jobs
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9-]*'
   AmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
 
+Conditions:
+  HasDomain: !Not [!Equals [!Ref Domain, '']]
 Resources:
   SecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: CloudDeploy Pro - HTTPS dashboard and app ports
-      SecurityGroupIngress:
-        - {
-            IpProtocol: tcp,
-            FromPort: 80,
-            ToPort: 80,
-            CidrIp: 0.0.0.0/0,
-            Description: HTTP for certificates and redirects,
-          }
-        - {
-            IpProtocol: tcp,
-            FromPort: 443,
-            ToPort: 443,
-            CidrIp: 0.0.0.0/0,
-            Description: Dashboard API and apps over HTTPS,
-          }
-      Tags: [{ Key: Name, Value: clouddeploy-pro }]
+      SecurityGroupIngress: !If
+        - HasDomain
+        - - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+          - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - []
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
 
   # No SSH: shell access goes through Systems Manager Session Manager.
   Role:
@@ -60,71 +56,36 @@ Resources:
           - Effect: Allow
             Principal: { Service: ec2.amazonaws.com }
             Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       Policies:
-        - PolicyName: read-platform-settings
+        - PolicyName: host-settings
           PolicyDocument:
-            Version: "2012-10-17"
+            Version: '2012-10-17'
             Statement:
+              - {Effect: Allow, Action: 'cloudformation:DescribeStacks', Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${JobsStackName}/*'}
+              - {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/admin-password'}
               - Effect: Allow
-                Action: ssm:GetParameter
-                Resource:
-                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/clouddeploy-pro/domain
-                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/clouddeploy-pro/admin-password
-              - Effect: Allow
-                Action:
-                  - s3:CreateBucket
-                  - s3:PutBucketVersioning
-                  - s3:PutBucketEncryption
-                  - s3:PutBucketPolicy
-                  - s3:PutLifecycleConfiguration
-                Resource: !Sub arn:${AWS::Partition}:s3:::clouddeploy-pro-*
-              - Effect: Allow
-                Action:
-                  - sqs:CreateQueue
-                  - sqs:SetQueueAttributes
-                  - sqs:TagQueue
-                Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:clouddeploy-pro-*
-              - Effect: Allow
-                Action:
-                  - dynamodb:CreateTable
-                  - dynamodb:TagResource
-                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/clouddeploy-pro-*
-              - Effect: Allow
-                Action:
-                  - lambda:CreateFunction
-                  - lambda:TagResource
-                  - lambda:AddPermission
-                Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:clouddeploy-pro-*
-              - Effect: Allow
-                Action:
-                  - iam:CreateRole
-                  - iam:AttachRolePolicy
-                  - iam:PutRolePolicy
-                  - iam:PassRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/clouddeploy-pro-*
-
-  DomainParameter:
-    Type: AWS::SSM::Parameter
-    Properties:
-      Name: /clouddeploy-pro/domain
-      Type: String
-      Value: !Ref Domain
-
+                Action: ['ssm:UpdateInstanceInformation','ssmmessages:CreateControlChannel','ssmmessages:CreateDataChannel','ssmmessages:OpenControlChannel','ssmmessages:OpenDataChannel','ssm:ListInstanceAssociations','ssm:UpdateInstanceAssociationStatus']
+                Resource: '*'
   # A fixed address, so the DNS record keeps working after the instance stops.
   ElasticIp:
+    Condition: HasDomain
     Type: AWS::EC2::EIP
     Properties:
       Domain: vpc
       InstanceId: !Ref Instance
-      Tags: [{ Key: Name, Value: clouddeploy-pro }]
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
 
   InstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
       Roles: [!Ref Role]
 
+  LaunchSettings:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions: {HttpTokens: required, HttpEndpoint: enabled, HttpPutResponseHopLimit: 1}
+        CreditSpecification: {CpuCredits: standard}
   Instance:
     Type: AWS::EC2::Instance
     Properties:
@@ -133,7 +94,7 @@ Resources:
       IamInstanceProfile: !Ref InstanceProfile
       SecurityGroupIds: [!GetAtt SecurityGroup.GroupId]
       # One hop: containers on Docker networks cannot reach the instance role.
-      MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled, HttpPutResponseHopLimit: 1 }
+      LaunchTemplate: {LaunchTemplateId: !Ref LaunchSettings, Version: !GetAtt LaunchSettings.LatestVersionNumber}
       BlockDeviceMappings:
         - DeviceName: /dev/sda1
           Ebs:
@@ -143,11 +104,11 @@ Resources:
               Encrypted: true,
               DeleteOnTermination: true,
             }
-      Tags: [{ Key: Name, Value: clouddeploy-pro }]
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
       UserData:
         Fn::Base64: !Sub |
           #!/bin/bash
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee /var/log/clouddeploy-pro-setup.log) 2>&1
 
           # 2 GiB swap: builds do not fit in 1 GiB of memory.
@@ -159,7 +120,7 @@ Resources:
 
           # Docker Engine with the Compose and Buildx plugins, from Docker's apt repository.
           apt-get update
-          apt-get install -y ca-certificates curl git
+          apt-get install -y ca-certificates curl git jq
           install -m 0755 -d /etc/apt/keyrings
           curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
           echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
@@ -167,6 +128,13 @@ Resources:
           apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
           systemctl enable --now docker
 
+          install -d -m 700 /etc/clouddeploy-pro
+          cat > /etc/clouddeploy-pro/settings <<'SETTINGS'
+          DOMAIN='${Domain}'
+          STACK_NAME='${AWS::StackName}'
+          AWS_REGION='${AWS::Region}'
+          JOBS_STACK='${JobsStackName}'
+          SETTINGS
           git clone --branch ${Branch} ${RepoUrl} /opt/clouddeploy-pro
 
           # Start the platform on every boot: the public IP can change after a stop.
@@ -180,7 +148,7 @@ Resources:
           [Service]
           Type=oneshot
           RemainAfterExit=yes
-          ExecStart=/opt/clouddeploy-pro/deploy/aws/start.sh
+          ExecStart=/bin/bash /opt/clouddeploy-pro/deploy/aws/start.sh
           TimeoutStartSec=3600
 
           [Install]
@@ -190,10 +158,14 @@ Resources:
           systemctl enable --now clouddeploy-pro.service
 
 Outputs:
+  HostRoleArn:
+    Value: !GetAtt Role.Arn
   ElasticIp:
+    Condition: HasDomain
     Description: Point the Domain's DNS A record here.
     Value: !Ref ElasticIp
   DashboardUrl:
+    Condition: HasDomain
     Value: !Sub https://${Domain}
   InstanceId:
     Value: !Ref Instance

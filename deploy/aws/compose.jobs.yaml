@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      AWS_CONFIG_FILE: /run/clouddeploy-aws/config
+      AWS_EC2_METADATA_DISABLED: 'true'
+      AWS_REGION: ${AWS_REGION:?}
+      JOBS_BUCKET: ${JOBS_BUCKET:?}
+      JOBS_TABLE: ${JOBS_TABLE:?}
+      JOBS_QUEUE_URL: ${JOBS_QUEUE_URL:?}
+    volumes: ['/var/lib/clouddeploy-pro/job-session:/run/clouddeploy-aws:ro']

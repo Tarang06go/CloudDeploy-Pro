@@ -11,6 +11,7 @@ x-jobs: &jobs
   PUBLIC_S3_ENDPOINT: http://localhost:5008
 services:
   emulator:
+    restart: unless-stopped
     image: motoserver/moto:5.1.11
     ports: ["127.0.0.1:5008:5000"]
     healthcheck:

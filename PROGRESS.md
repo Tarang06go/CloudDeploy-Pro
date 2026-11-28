@@ -9,3 +9,9 @@ Verified on 2026-11-28 with pnpm 9.15.9, PostgreSQL 17, Docker Engine 29.1.3 and
 ## Release verification
 
 With a 250 ms controller interval and a five-second readiness timeout, scripts/rollout-benchmark.mjs observed 94 healthy-rollout requests, 139 failed-rollout requests, 22 rollback requests and 89 during executor restart. Zero HTTP errors across 344 requests. The failed candidate used an unserved port and all 139 responses came from one unchanged hostname. Rollback took 2,047 ms. These are single-host, single-client results. Signed push replay, wrong-branch filtering and stale-event suppression passed through HTTP and PostgreSQL with a controlled branch-head lookup.
+
+## MediaLab and AWS workflow
+
+On 2026-11-28 the one-command setup deployed MediaLab through the project API. A headless Edge run uploaded the bundled sample, verified a rendered 320 × 213 thumbnail, read completed history and checked live Docker measurements on the dashboard. The sample worker reported 33 ms on the first run and 75 ms after restarting WSL. Screenshots capture the repeat run.
+
+The jobs benchmark submitted eight concurrent images, downloaded every PNG and checked dimensions and byte counts. Repeat runs took 1.782 and 2.260 seconds (4.49 and 3.54 jobs/s). The omitted dispatch callback recovered and the duplicate messages left the completed job at one attempt. AWS APIs were emulated locally. All 93 tests passed with PostgreSQL 17, all workspace type checks passed and the Linux production build succeeded. The three CloudFormation templates passed cfn-lint for us-east-1. The Linux x86_64 Lambda image built locally and its handler accepted an empty SQS batch with networking disabled. AWS deployment, account credits, hosted CI and live GitHub webhook delivery remain unverified.

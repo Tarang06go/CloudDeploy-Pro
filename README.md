@@ -1,9 +1,71 @@
 # CloudDeploy Pro
 
-A trusted-operator deployment platform for Docker applications. PostgreSQL stores the desired state, a reconciler drives the Docker Engine, and a Next.js dashboard exposes project controls and logs. See [verification results](PROGRESS.md) and [provenance](docs/PROVENANCE.md).
+Deploy stateless Docker applications under continuous traffic and run image-processing jobs through the same project dashboard. MediaLab is the reference client. PostgreSQL owns release state. DynamoDB owns thumbnail state.
 
-## Local setup
+## Run the demo
 
-With Docker Engine 25+, Compose v2 and Buildx installed, run `docker compose up --build -d`. Open http://localhost:3000. The local dashboard and API bind to loopback. Use only trusted images and repositories. Run `docker compose down` to stop the platform and retain the database.
+From Linux or Ubuntu WSL with Docker Engine, Compose v2 and Buildx, run:
 
-For development use Node 22+ and pnpm 9.15.9. Run `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test` and `pnpm build`. Database integration tests require TEST_DATABASE_URL pointing to a disposable database.
+```sh
+bash scripts/up.sh
+```
+
+Open [the dashboard](http://localhost:3000) and the MediaLab URL printed by the script. Select **Generate thumbnail** to process the sample, or upload a JPEG, PNG or WebP. The result includes the measured processing time and a signed download link. The local stack uses Moto, runs the production processing code and requires no AWS account. The emulator's state is ephemeral.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI[Next.js dashboard] --> API[Express management API]
+  GH[Signed GitHub push] --> API
+  API --> DB[(PostgreSQL)]
+  DB <--> EX[Deployment executor]
+  EX --> DE[Docker Engine]
+  GW[Release gateway] --> API
+  GW --> ML[MediaLab release]
+  ML --> GW
+  API --> DDB[(DynamoDB jobs)]
+  Browser -->|Presigned upload| S3[(Private S3)]
+  API --> SQS
+  SQS --> Worker[Lambda thumbnail worker]
+  Worker --> S3
+  Worker --> DDB
+  SQS --> DLQ[Dead-letter queue]
+```
+
+Each stateless candidate has a separate container. Readiness must return HTTP 2xx before PostgreSQL switches the active release. Rollback creates a release from the recorded local image and configuration. Compose services with persistent volumes use replacement deployments. The executor owns the Docker socket. The gateway and executor join project networks.
+
+For GitHub push deployments, set the comma-separated `TRUSTED_REPOSITORIES` and a random `GITHUB_WEBHOOK_SECRET`. Configure the project's push webhook at `/api/webhooks/github/<project-id>` with the matching secret and JSON content type. The inbox stores delivery IDs, checks the selected branch head and builds the recorded SHA.
+
+Thumbnail submissions use a project-scoped idempotency key. The API issues a five-minute upload policy for the declared byte length. Processing verifies SHA-256, limits decoded images to 16 MP and writes one deterministic PNG of up to 320 × 320 pixels. Conditional leases and partial batch failures handle concurrent deliveries. A scheduled sweep recovers uploads whose client omitted the dispatch callback. A transactional limit allows 100 new submissions per project per UTC day.
+
+## Verification
+
+Use Node 22+ and pnpm 9.15.9. Set `TEST_DATABASE_URL` to a disposable PostgreSQL database before running tests.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+pnpm build
+node scripts/deployment-smoke.mjs
+COMPOSE_PROJECT_NAME=clouddeploy-pro node scripts/rollout-benchmark.mjs
+node scripts/benchmark-jobs.mjs
+```
+
+The rollout benchmark restarts the selected stack's executor. Run it on a disposable stack. Delete projects using the dashboard to remove managed containers and project volumes. Then use `docker compose -f docker-compose.yaml -f compose.local.yaml down` to stop the platform. PostgreSQL data persists.
+
+## Results suitable for a résumé
+
+- Implemented health-gated Docker releases and measured 344 continuous local HTTP requests with zero observed errors across deployment, failed readiness, rollback and executor restart. Rollback took 2.047 seconds in that run.
+- Implemented a project-scoped thumbnail pipeline and measured eight parallel 320 × 213 outputs in 1.857 seconds with locally emulated AWS services. Replaying a completed job kept its processing-attempt count at one.
+
+This is a single-host trusted-operator project. Root access to Docker implies host control. Database administrators can read project configuration. Logs can contain arbitrary application output, including transformed secrets. Production requires an admin password and a session-signing secret. Restrict access to MediaLab because its visitors share a project and can see that project's processing history.
+
+See [verification evidence](PROGRESS.md), [AWS deployment](docs/AWS.md) and [upstream provenance](docs/PROVENANCE.md).
+
+## Demo screenshots
+
+![MediaLab after generating a thumbnail](docs/images/medialab.png)
+
+![Project dashboard with release controls, runtime measurements and completed jobs](docs/images/dashboard.png)

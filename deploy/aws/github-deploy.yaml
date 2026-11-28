@@ -6,7 +6,7 @@ Description: >-
 Parameters:
   GitHubOrg:
     Type: String
-    Description: GitHub organization or user (e.g., baltej223)
+    Description: GitHub organization or user
   GitHubRepo:
     Type: String
     Description: GitHub repository name (e.g., clouddeploy-pro)
@@ -27,9 +27,8 @@ Resources:
               Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
             Action: sts:AssumeRoleWithWebIdentity
             Condition:
-              StringLike:
-                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrg}/${GitHubRepo}:*
               StringEquals:
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
       ManagedPolicyArns: []
       Policies:
@@ -40,15 +39,16 @@ Resources:
               - Effect: Allow
                 Action:
                   - ssm:SendCommand
-                  - ssm:GetCommandInvocation
                 Resource:
                   - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/aws:cloudformation:stack-name: !Ref StackName
+              - {Effect: Allow, Action: 'ssm:SendCommand', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript'}
               - Effect: Allow
                 Action:
                   - ec2:DescribeInstances
+                  - ssm:GetCommandInvocation
                 Resource: "*"
 
 Outputs:

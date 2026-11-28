@@ -27,14 +27,7 @@ https:// {
 	tls {
 		on_demand
 	}
-	route {
-		request_header -X-Cp-Upstream
-		forward_auth api:3001 {
-			uri /routes/resolve
-			copy_headers X-Cp-Upstream
-		}
-		reverse_proxy {http.request.header.X-Cp-Upstream}
-	}
+	reverse_proxy gateway:8091
 }
 
 http:// {

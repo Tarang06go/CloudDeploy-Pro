@@ -1,4 +1,4 @@
-export default {
+module.exports = {
   printWidth: 100,
   tabWidth: 2,
   useTabs: false,
@@ -8,7 +8,6 @@ export default {
   bracketSpacing: true,
   arrowParens: "always",
   endOfLine: "lf",
-  plugins: ["prettier-plugin-organize-imports"],
   overrides: [
     {
       files: ["*.md", "*.mdx"],

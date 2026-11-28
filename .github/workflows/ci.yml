@@ -1,7 +1,3 @@
-# Checks every push and pull request. A push to main that passes is deployed to
-# the EC2 server: GitHub signs in to AWS with OIDC (deploy/aws/github-deploy.yaml)
-# and the instance checks out this commit and restarts the platform.
-# Roll back by re-running the deploy job of an older run.
 name: CI
 
 on:
@@ -14,10 +10,9 @@ permissions:
   contents: read
 
 env:
-  AWS_REGION: us-east-1
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
   DEPLOY_ROLE_ARN: ${{ vars.DEPLOY_ROLE_ARN }}
-  STACK_NAME: clouddeploy-pro
-  PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+  STACK_NAME: ${{ vars.STACK_NAME }}
 
 jobs:
   check:
@@ -47,8 +42,26 @@ jobs:
           TEST_DATABASE_URL: postgres://app:app@localhost:5432/clouddeploy_pro_test
       - run: pnpm run build
 
+  integration:
+    runs-on: ubuntu-24.04
+    env:
+      COMPOSE_PROJECT_NAME: clouddeploy-ci
+      CONTROLLER_INTERVAL_MS: 250
+      DEPLOY_HEALTH_TIMEOUT_SECONDS: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: pnpm}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:packages
+      - run: bash scripts/up.sh
+      - run: node scripts/deployment-smoke.mjs
+      - run: node scripts/rollout-benchmark.mjs
+      - run: node scripts/benchmark-jobs.mjs
+
   deploy:
-    needs: check
+    needs: [check, integration]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-24.04
     # One deploy at a time; a newer push waits rather than cancelling a rollout.
@@ -71,7 +84,7 @@ jobs:
           if [ -z "$instance" ] || [ "$instance" = "None" ]; then
             echo "::error::No running platform instance (is it stopped?)"; exit 1
           fi
-          script="set -e; cd /opt/clouddeploy-pro; git fetch --quiet origin $GITHUB_SHA; git reset --hard $GITHUB_SHA; systemctl restart clouddeploy-pro; git log -1 --oneline"
+          script="set -e; cd /opt/clouddeploy-pro; git fetch --quiet origin $GITHUB_SHA; git checkout --detach $GITHUB_SHA; systemctl restart clouddeploy-pro; git log -1 --oneline"
           command=$(aws ssm send-command --instance-ids "$instance" \
             --document-name AWS-RunShellScript --timeout-seconds 600 \
             --comment "deploy ${GITHUB_SHA::12}" \
@@ -87,11 +100,3 @@ jobs:
           aws ssm get-command-invocation --command-id "$command" --instance-id "$instance" \
             --query "[StandardOutputContent,StandardErrorContent]" --output text | tail -40
           [ "$status" = Success ] || { echo "::error::Deploy finished with $status"; exit 1; }
-
-      - name: Check the platform answers
-        run: |
-          for _ in $(seq 1 30); do
-            if curl -sf "$PUBLIC_URL/api/health/ready"; then echo; exit 0; fi
-            sleep 5
-          done
-          echo "::error::$PUBLIC_URL/api/health/ready did not answer"; exit 1
