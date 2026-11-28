@@ -1,8 +1,12 @@
 # CloudDeploy Pro
 
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6) ![Docker](https://img.shields.io/badge/Docker-2496ED) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1) ![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900)
+
 Deploy stateless Docker applications under continuous traffic and run image-processing jobs through the same project dashboard. MediaLab is the reference client. PostgreSQL owns release state. DynamoDB owns thumbnail state.
 
 ## Run the demo
+
+On Windows, run ` .\scripts\up.ps1 ` from the repository in PowerShell. The launcher uses Ubuntu’s Docker connection, reuses this checkout’s Compose project, and keeps WSL awake. The existing .env stays in place.
 
 From Linux or Ubuntu WSL with Docker Engine, Compose v2 and Buildx, run:
 
@@ -63,6 +67,10 @@ The rollout benchmark restarts the selected stack's executor. Run it on a dispos
 This is a single-host trusted-operator project. Root access to Docker implies host control. Database administrators can read project configuration. Logs can contain arbitrary application output, including transformed secrets. Production requires an admin password and a session-signing secret. Restrict access to MediaLab because its visitors share a project and can see that project's processing history.
 
 See [verification evidence](PROGRESS.md), [AWS deployment](docs/AWS.md) and [upstream provenance](docs/PROVENANCE.md).
+
+## Demo recording
+
+![Browser demonstration of upload, thumbnail result, release and job measurements](docs/images/demo.gif)
 
 ## Demo screenshots
 

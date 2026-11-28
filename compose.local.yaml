@@ -10,6 +10,9 @@ x-jobs: &jobs
   S3_ENDPOINT: http://emulator:5000
   PUBLIC_S3_ENDPOINT: http://localhost:5008
 services:
+  executor:
+    environment:
+      AUTO_STOP_IDLE_MINUTES: ${LOCAL_AUTO_STOP_IDLE_MINUTES:-0}
   emulator:
     restart: unless-stopped
     image: motoserver/moto:5.1.11

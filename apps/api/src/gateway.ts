@@ -64,7 +64,10 @@ for (const port of [...Array.from({ length: max - min + 1 }, (_, i) => min + i),
 
 // Workload access is limited to the jobs API. Require a project credential even in local mode.
 createServer((client, res) => {
+  // Parse the path first. The upstream server normalizes dot segments too.
+  const raw = client.url ?? '';
   if (
+    raw.includes('..') || raw.includes('%') || raw.includes('\\') ||
     !client.headers.authorization?.startsWith('Bearer ') ||
     !/^\/api\/projects\/[0-9a-f-]{36}\/jobs(?:\/[0-9a-f-]{36}(?:\/dispatch)?)?(?:\?[^#]*)?$/.test(
       client.url ?? ''

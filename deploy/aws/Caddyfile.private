@@ -1,0 +1,18 @@
+{
+  auto_https disable_redirects
+}
+https://demo.localhost {
+  tls internal
+  @internal path /api/routes/* /api/api/*
+  respond @internal 404
+  handle_path /api/* {
+    reverse_proxy api:3001
+  }
+  handle {
+    reverse_proxy web:3000
+  }
+}
+https://*.demo.localhost {
+  tls internal
+  reverse_proxy gateway:8091
+}

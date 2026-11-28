@@ -1,0 +1,11 @@
+services:
+  caddy:
+    image: caddy:2.10.0-alpine
+    restart: unless-stopped
+    ports: ["127.0.0.1:443:443"]
+    volumes:
+      - ./deploy/aws/Caddyfile.private:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [web, gateway]
+volumes:
+  caddy-data:

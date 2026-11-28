@@ -1,11 +1,20 @@
 import { setTimeout as delay } from 'node:timers/promises';
 const base = process.env.TEST_API_URL || 'http://localhost:3001';
+let adminCookie = process.env.DEMO_ADMIN_COOKIE;
+if (!adminCookie && process.env.ADMIN_PASSWORD) {
+  const login = await fetch(base + '/auth/login', {
+    method: 'POST', headers: {'content-type':'application/json'},
+    body: JSON.stringify({password: process.env.ADMIN_PASSWORD})
+  });
+  if (!login.ok) throw Error('Operator login failed');
+  adminCookie = login.headers.get('set-cookie')?.split(';')[0];
+}
 async function call(path, init = {}) {
   const r = await fetch(base + path, {
     ...init,
     headers: {
       'content-type': 'application/json',
-      ...(process.env.DEMO_ADMIN_COOKIE ? { cookie: process.env.DEMO_ADMIN_COOKIE } : {}),
+      ...(adminCookie ? { cookie: adminCookie } : {}),
     },
   });
   if (!r.ok) throw Error('Platform returned ' + r.status + ' for ' + path);
@@ -16,6 +25,11 @@ let project = projects.projects.find((p) => p.name === 'medialab');
 const image = 'localhost/clouddeploy-pro-medialab:demo';
 if (project && project.source.image !== image)
   throw Error('The name medialab is already in use by a different project');
+if (project?.desiredState === 'running' && process.env.DEMO_IMAGE_ID &&
+    project.liveDeployment?.imageRef === process.env.DEMO_IMAGE_ID) {
+  console.log(project.url);
+  process.exit(0);
+}
 const deployment = project
   ? await call('/projects/' + project.id + '/deployments', { method: 'POST', body: '{}' })
   : null;

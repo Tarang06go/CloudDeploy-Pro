@@ -1,0 +1,19 @@
+name: Publish thumbnail image
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && vars.WORKER_PUSH_ROLE_ARN != '' && vars.ECR_STACK != ''
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, id-token: write}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      ECR_STACK: ${{ vars.ECR_STACK }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.WORKER_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: bash deploy/aws/publish-worker.sh

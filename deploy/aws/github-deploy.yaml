@@ -4,6 +4,12 @@ Description: >-
   send SSM commands to instances of the clouddeploy-pro stack.
 
 Parameters:
+  WorkerRepositoryArn:
+    Type: String
+    Default: ''
+  EcrStackName:
+    Type: String
+    Default: clouddeploy-ecr
   GitHubOrg:
     Type: String
     Description: GitHub organization or user
@@ -15,7 +21,33 @@ Parameters:
     Default: clouddeploy-pro
     Description: Name of the platform CloudFormation stack
 
+Conditions:
+  PublishWorker: !Not [!Equals [!Ref WorkerRepositoryArn, '']]
 Resources:
+  WorkerPushRole:
+    Type: AWS::IAM::Role
+    Condition: PublishWorker
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main
+      Policies:
+        - PolicyName: publish-one-repository
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'ecr:GetAuthorizationToken', Resource: '*'}
+              - {Effect: Allow, Action: 'cloudformation:DescribeStacks', Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${EcrStackName}/*'}
+              - Effect: Allow
+                Action: ['ecr:DescribeImages','ecr:BatchCheckLayerAvailability','ecr:InitiateLayerUpload','ecr:UploadLayerPart','ecr:CompleteLayerUpload','ecr:PutImage','ecr:BatchGetImage','ecr:GetDownloadUrlForLayer']
+                Resource: !Ref WorkerRepositoryArn
   GitHubDeployRole:
     Type: AWS::IAM::Role
     Properties:
@@ -52,6 +84,7 @@ Resources:
                 Resource: "*"
 
 Outputs:
+  WorkerPushRoleArn: {Condition: PublishWorker, Value: !GetAtt WorkerPushRole.Arn}
   DeployRoleArn:
     Description: ARN of the role for GitHub Actions to assume
     Value: !GetAtt GitHubDeployRole.Arn

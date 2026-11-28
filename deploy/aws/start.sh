@@ -21,6 +21,9 @@ files=(-f docker-compose.yaml)
 if [[ -n "$DOMAIN" ]]; then
   export APP_PUBLIC_HOST="$DOMAIN" WEB_ORIGIN="https://$DOMAIN" SECURE_COOKIES=true
   files+=(-f deploy/aws/compose.proxy.yaml)
+else
+  export APP_DOMAIN=demo.localhost APP_PUBLIC_HOST=demo.localhost WEB_ORIGIN=https://demo.localhost SECURE_COOKIES=true
+  files+=(-f deploy/aws/compose.private.yaml)
 fi
 if [[ -e /etc/clouddeploy-pro/jobs-enabled ]]; then
   outputs=$(aws_host cloudformation describe-stacks --stack-name "$JOBS_STACK" --query 'Stacks[0].Outputs' --output json)

@@ -1,0 +1,20 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Immutable worker images for the thumbnail Lambda
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+      RepositoryPolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer']
+            Condition: {StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}}
+Outputs:
+  RepositoryArn: {Value: !GetAtt Repository.Arn}
+  RepositoryUri: {Value: !GetAtt Repository.RepositoryUri}
+  RepositoryName: {Value: !Ref Repository}
