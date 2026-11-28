@@ -1,10 +1,10 @@
-"use client";
+'use client';
 
-import { type FormEvent, useState } from "react";
-import { login } from "@/lib/api";
+import { type FormEvent, useState } from 'react';
+import { login } from '@/lib/api';
 
 export default function LoginPage() {
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -14,9 +14,9 @@ export default function LoginPage() {
     setError(null);
     try {
       await login(password);
-      window.location.assign("/");
+      window.location.assign('/');
     } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : "Could not sign in.");
+      setError(loginError instanceof Error ? loginError.message : 'Could not sign in.');
       setBusy(false);
     }
   }
@@ -40,7 +40,7 @@ export default function LoginPage() {
           </label>
           {error && <p className="error">{error}</p>}
           <button type="submit" disabled={busy || !password}>
-            {busy ? "Signing in…" : "Sign in"}
+            {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
       </section>

@@ -1,18 +1,17 @@
-import type { Metadata } from "next";
-import "./globals.css";
-import { SignOut } from "./sign-out";
+import type { Metadata } from 'next';
+import './globals.css';
+import { Navigation } from './navigation';
 
 export const metadata: Metadata = {
-  title: "CloudDeploy Pro",
-  description: "Deploy a Docker image and get a URL.",
+  title: 'CloudDeploy Pro',
+  description: 'Unified Deployment & Compute Platform',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
       <body>
-        <SignOut />
-        {children}
+        <Navigation>{children}</Navigation>
       </body>
     </html>
   );

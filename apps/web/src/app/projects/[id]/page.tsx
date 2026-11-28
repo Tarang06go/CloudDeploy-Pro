@@ -154,8 +154,8 @@ export default function ProjectPage() {
   return (
     <main className="shell">
       <section className="hero">
-        <Link href="/" className="back">
-          ← All projects
+        <Link href="/applications" className="back">
+          ← Applications
         </Link>
 
         {error && <p className="error">{error}</p>}

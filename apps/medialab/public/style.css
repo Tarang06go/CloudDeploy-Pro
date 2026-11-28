@@ -1,8 +1,8 @@
 :root {
-  color-scheme: light;
+  color-scheme: dark;
   font-family: 'DM Sans', Arial, sans-serif;
-  color: #122f32;
-  background: #f3f3ed;
+  color: #eff1eb;
+  background: #101313;
 }
 * {
   box-sizing: border-box;
@@ -21,7 +21,7 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #bfc8be;
+  border-bottom: 1px solid #363c39;
 }
 header strong {
   font-size: 24px;
@@ -32,11 +32,11 @@ header span,
 p,
 #jobs {
   font-size: 14px;
-  color: #526766;
+  color: #a9b2a9;
 }
 h1 {
   font:
-    normal clamp(40px, 7vw, 78px)/1.08 Georgia,
+    600 clamp(32px, 5vw, 58px)/1.08 'Segoe UI',
     serif;
   letter-spacing: -0.065em;
   margin: 48px 0 34px;
@@ -47,9 +47,9 @@ h1 {
   gap: 24px;
 }
 section {
-  background: #fafbf6;
+  background: #191d1c;
   padding: 22px;
-  border: 1px solid #c4cec5;
+  border: 1px solid #363c39;
   border-radius: 12px;
 }
 .heading {
@@ -68,7 +68,7 @@ h2 {
   display: grid;
   place-items: center;
   overflow: hidden;
-  background: #e9ede4;
+  background: #262b29;
   border-radius: 6px;
 }
 .preview img {
@@ -79,7 +79,7 @@ h2 {
 .preview.empty {
   border: 1px dashed #b4c0b8;
   font-size: 14px;
-  color: #59716d;
+  color: #a9b2a9;
 }
 .pick,
 button {
@@ -105,9 +105,9 @@ button {
   cursor: pointer;
 }
 button {
-  color: white;
-  background: #194b47;
-  border: 1px solid #194b47;
+  color: #211c16;
+  background: #edbd80;
+  border: 1px solid #edbd80;
 }
 button:disabled {
   opacity: 0.6;
@@ -117,14 +117,14 @@ p {
   min-height: 18px;
 }
 a {
-  color: #19584d;
+  color: #92d5b1;
 }
 .history {
   margin: 24px 0 45px;
 }
 .text {
   background: none;
-  color: #24534b;
+  color: #92d5b1;
   border: 0;
   padding: 4px;
   margin: 0;
@@ -135,7 +135,7 @@ ul {
 }
 li {
   padding: 12px 0;
-  border-top: 1px solid #e0e7df;
+  border-top: 1px solid #363c39;
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -151,4 +151,63 @@ li {
   h1 {
     margin: 30px 0 22px;
   }
+}
+
+.embedded header,
+.embedded h1 {
+  display: none;
+}
+.embedded main {
+  padding: 0;
+}
+.embedded .workspace {
+  gap: 12px;
+}
+.embedded section {
+  border-radius: 6px;
+}
+.embedded .history {
+  max-height: 220px;
+  overflow: auto;
+}
+.embedded .preview {
+  height: 190px;
+}
+.embedded .workspace section {
+  padding: 15px;
+}
+.embedded {
+  background: #191d1c;
+}
+
+body.embedded[data-theme='light'] {
+  color-scheme: light;
+  background: #fff;
+  color: #202523;
+}
+.embedded[data-theme='light'] section,
+.embedded[data-theme='light'] .preview {
+  background: #f6f7f3;
+  border-color: #ccd1ca;
+}
+.embedded[data-theme='light'] p,
+.embedded[data-theme='light'] .heading span,
+.embedded[data-theme='light'] #jobs,
+.embedded[data-theme='light'] .preview.empty {
+  color: #596361;
+}
+.embedded[data-theme='light'] a,
+.embedded[data-theme='light'] .text {
+  color: #19694c;
+}
+.embedded .history {
+  display: none;
+}
+.preview {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.preview img {
+  min-height: 0;
+  min-width: 0;
 }

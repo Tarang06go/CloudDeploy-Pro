@@ -41,6 +41,7 @@ const login = (password: string) =>
 
 test("requests need a session; health checks do not", async () => {
   assert.equal((await fetch(`${baseUrl}/projects`)).status, 401);
+  assert.equal((await fetch(`${baseUrl}/workspace/configuration`)).status, 401);
   assert.equal((await fetch(`${baseUrl}/health/live`)).status, 200);
   const session = await (await fetch(`${baseUrl}/auth/session`)).json();
   assert.deepEqual(session, { required: true, signedIn: false });
@@ -54,6 +55,12 @@ test("the right password gives a secure session cookie", async () => {
   assert.match(cookie, /Secure/);
   assert.match(cookie, /SameSite=Strict/);
   const value = cookie.split(";")[0]!;
+  const settings = await fetch(`${baseUrl}/workspace/configuration`, { headers: { cookie: value } });
+  assert.equal(settings.status, 200);
+  const metadata = await settings.json();
+  assert.ok(metadata && typeof metadata === "object" && "secureCookies" in metadata);
+  assert.deepEqual(Object.keys(metadata).sort(), ["compute", "region", "secureCookies", "signedPushes"]);
+  assert.equal(metadata.secureCookies, true);
   assert.equal((await fetch(`${baseUrl}/projects`, { headers: { cookie: value } })).status, 200);
 
   // A tampered cookie is refused.

@@ -100,6 +100,15 @@ export function createApp({
   if (jobs) app.use("/projects/:id/jobs",jobs(guard));
   app.use(authRouter);
   app.use(guard);
+  app.get("/workspace/configuration", (_req, res) => {
+    const configured = Boolean(process.env.JOBS_TABLE && process.env.JOBS_QUEUE_URL && process.env.JOBS_BUCKET);
+    res.json({
+      compute: configured ? (process.env.S3_ENDPOINT ? "Custom service endpoints" : "AWS managed services") : "Unconfigured",
+      region: configured ? process.env.AWS_REGION || null : null,
+      signedPushes: Boolean(process.env.GITHUB_WEBHOOK_SECRET),
+      secureCookies: Boolean(auth?.secureCookie),
+    });
+  });
   if(usage)app.get("/projects/:id/usage",async(req,res)=>{if(!/^[0-9a-f-]{36}$/i.test(req.params.id)){res.sendStatus(400);return;}res.json(await usage(req.params.id));});
 
   app.get("/health/live", (_request, response) => {
