@@ -61,14 +61,14 @@ The rollout benchmark restarts the selected stack's executor. Run it on a dispos
 
 ## AWS verification
 
-The Sydney preflight verified identity, regional service reads, all five CloudFormation templates and an EC2 launch dry run. End-to-end AWS timings and deployed URLs are pending.
+**Sydney AWS rehearsal.** Eight concurrent sample uploads produced eight verified 320 × 213 PNGs in **11.098 seconds** from the workstation, including S3 upload, SQS delivery, Lambda processing, DynamoDB polling and output download. Withholding one input until the first attempt failed produced a successful SQS retry on attempt two. Two extra messages for a completed job left its timestamp and single attempt unchanged. CloudWatch published completion and duration metrics. The Node.js worker ran from a private S3 ZIP with Linux sharp dependencies. [Reproduction script](deploy/aws/benchmark-worker.mjs)
 
 **Hosted CI.** On an Ubuntu GitHub Actions runner, the Docker integration suite sampled 374 HTTP responses across healthy rollout, rejected candidate, rollback and executor restart with zero errors. Rollback took 924 ms. The same runner processed eight thumbnails in 1.153 seconds using Moto; duplicate replay kept the completed job at one attempt. [Verified workflow run](https://github.com/Tarang06go/CloudDeploy-Pro/actions/runs/46176932900)
 
 ## Results suitable for a résumé
 
 - Implemented health-gated Docker releases and measured 344 continuous local HTTP requests with zero observed errors across deployment, failed readiness, rollback and executor restart. Rollback took 2.047 seconds in that run.
-- Implemented a project-scoped thumbnail pipeline and measured eight parallel 320 × 213 outputs in 1.857 seconds with locally emulated AWS services. Replaying a completed job kept its processing-attempt count at one.
+- Built and validated a thumbnail pipeline on S3, SQS, Lambda and DynamoDB, producing eight verified PNGs in 11.098 seconds and recovering from a missing input on the second attempt.
 
 This is a single-host trusted-operator project. Root access to Docker implies host control. Database administrators can read project configuration. Logs can contain arbitrary application output, including transformed secrets. Production requires an admin password and a session-signing secret. Restrict access to MediaLab because its visitors share a project and can see that project's processing history.
 
