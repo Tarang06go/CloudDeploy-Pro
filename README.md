@@ -1,12 +1,18 @@
-# CloudDeploy Pro
+# CloudDeploy Pro — Unified Deployment & Compute Platform
 
 [![CI](https://github.com/Tarang06go/CloudDeploy-Pro/actions/workflows/ci.yml/badge.svg)](https://github.com/Tarang06go/CloudDeploy-Pro/actions/workflows/ci.yml) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) ![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900?logo=awslambda&logoColor=white)
 
-Deploy stateless Docker applications under continuous traffic and run image-processing jobs through the same project dashboard. MediaLab is the reference client. PostgreSQL owns release state. DynamoDB owns thumbnail state.
+**Ship reliably. Process asynchronously.** Manage Docker releases, inspect runtime activity and run thumbnail jobs from a private developer workspace.
+
+[Explore the public playground](https://tarang06go.github.io/CloudDeploy-Pro/#explorer) · [Watch the local walkthrough](docs/images/demo.gif) · [Private AWS deployment guide](docs/AWS.md)
+
+The GitHub Pages showcase serves static files. Its release replay uses recorded Sydney measurements, and its sample thumbnail runs entirely in the visitor’s browser. The private workspace uses the configured backend for deployments, health checks and processing.
+
+![CloudDeploy Pro product showcase](docs/images/showcase.png)
 
 ## Run the demo
 
-On Windows, run ` .\scripts\up.ps1 ` from the repository in PowerShell. The launcher uses Ubuntu’s Docker connection, reuses this checkout’s Compose project, and keeps WSL awake. The existing .env stays in place.
+On Windows, run `.\scripts\up.ps1` from the repository in PowerShell. The launcher uses Ubuntu’s Docker connection, reuses this checkout’s Compose project, and keeps WSL awake. The existing .env stays in place.
 
 From Linux or Ubuntu WSL with Docker Engine, Compose v2 and Buildx, run:
 
@@ -14,7 +20,15 @@ From Linux or Ubuntu WSL with Docker Engine, Compose v2 and Buildx, run:
 bash scripts/up.sh
 ```
 
-Open [the dashboard](http://localhost:3000) and the MediaLab URL printed by the script. Select **Generate thumbnail** to process the sample, or upload a JPEG, PNG or WebP. The result includes the measured processing time and a signed download link. The local stack uses Moto, runs the production processing code and requires no AWS account. The emulator's state is ephemeral.
+Open [the private workspace](http://localhost:3000), then [Compute](http://localhost:3000/compute) for the integrated MediaLab playground. The launcher also prints the standalone reference-client URL. Select **Generate thumbnail** to process the sample, or upload a JPEG, PNG or WebP. The result includes the measured processing time and a signed download link. The local stack uses Moto, runs the production processing code and requires no AWS account. The emulator's state is ephemeral.
+
+## Using the workspace
+
+- **Applications and Deployments** show repository or image sources, environment settings, the current traffic target and candidate, release history, build output and rollback controls. Select an application to operate on it.
+- **Compute** embeds the running MediaLab reference client. Upload the sample or a local image, follow job state, compare the result and download its PNG. The execution list shows durations and attempts. Queue figures count job states returned on the latest project pages.
+- **Observability and Infrastructure** show sampled container memory, cumulative CPU time, runtime logs, dependency checks and the configured compute region. **Settings** reports session and webhook configuration without exposing secret values.
+
+Use Ctrl+K or ⌘K to jump between sections. The sidebar stores the appearance preference in the current browser.
 
 ## Architecture
 
@@ -69,7 +83,7 @@ On a private Sydney `t3.small`, the rollout benchmark sampled **1,237 HTTP reque
 
 **Hosted CI.** On an Ubuntu GitHub Actions runner, the Docker integration suite sampled 374 HTTP responses across healthy rollout, rejected candidate, rollback and executor restart with zero errors. Rollback took 924 ms. The same runner processed eight thumbnails in 1.153 seconds using Moto; duplicate replay kept the completed job at one attempt. [Verified workflow run](https://github.com/Tarang06go/CloudDeploy-Pro/actions/runs/46176932900)
 
-## Results suitable for a résumé
+## Engineering results
 
 - Implemented health-gated Docker releases and measured 344 continuous local HTTP requests with zero observed errors across deployment, failed readiness, rollback and executor restart. Rollback took 2.047 seconds in that run.
 - Built and validated a thumbnail pipeline on S3, SQS, Lambda and DynamoDB, producing eight verified PNGs in 11.098 seconds and recovering from a missing input on the second attempt.
@@ -78,7 +92,7 @@ This is a single-host trusted-operator project. Root access to Docker implies ho
 
 See [verification evidence](PROGRESS.md), [AWS deployment](docs/AWS.md) and [upstream provenance](docs/PROVENANCE.md).
 
-## Interview notes
+## Design decisions
 
 | Question | Design choice and evidence |
 |---|---|
@@ -92,10 +106,10 @@ If the Windows dashboard is offline, run the launcher and check its printed proj
 
 ## Demo recording
 
-![Browser demonstration of upload, thumbnail result, release and job measurements](docs/images/demo.gif)
+![Local workspace walkthrough showing Overview, Compute, a completed thumbnail and Deployments](docs/images/demo.gif)
 
 ## Demo screenshots
 
-![MediaLab after generating a thumbnail](docs/images/medialab.png)
+![Compute playground after processing and downloading a thumbnail](docs/images/medialab.png)
 
-![Project dashboard with release controls, runtime measurements and completed jobs](docs/images/dashboard.png)
+![Workspace overview with real release counts, memory use and application health](docs/images/dashboard.png)

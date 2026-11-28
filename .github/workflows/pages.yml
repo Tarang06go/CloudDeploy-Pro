@@ -2,7 +2,7 @@ name: Public showcase
 on:
   push:
     branches: [main]
-    paths: ['showcase/**', 'apps/medialab/public/sample.png', '.github/workflows/pages.yml']
+    paths: ['showcase/**', 'apps/medialab/public/sample.png', 'docs/images/dashboard.png', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - run: cp apps/medialab/public/sample.png showcase/sample.png
+      - run: cp docs/images/dashboard.png showcase/workspace.png
       - uses: actions/upload-pages-artifact@v3
         with: {path: showcase}
       - uses: actions/deploy-pages@v4

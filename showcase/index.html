@@ -1,13 +1,215 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>CloudDeploy Pro — Unified Deployment &amp; Compute Platform</title><meta name="description" content="Health-gated Docker releases and asynchronous image processing. Explore the platform and verified Sydney rehearsal."><link rel="stylesheet" href="./site.css"><script defer src="./site.js"></script></head>
-<body><header><nav class="wrap"><a class="brand" href="#top"><i>ϟ</i>CloudDeploy <small>PRO</small></a><div class="navlinks"><a href="#explorer">Playground</a><a href="#evidence">Benchmarks</a><a href="#architecture">Architecture</a></div><a class="repo" href="https://github.com/Tarang06go/CloudDeploy-Pro">GitHub ↗</a></nav></header>
-<main id="top"><section class="hero wrap"><div class="copy"><p class="eyeline"><span></span> Unified deployment &amp; compute platform</p><h1>Ship reliably.<br>Process<br><em>asynchronously.</em></h1><p class="dek">Health-gated releases and queue-backed image processing, in one developer workspace.</p><div class="cta"><a class="primary" href="#explorer">Explore playground <b>→</b></a><a class="secondary" href="https://github.com/Tarang06go/CloudDeploy-Pro#readme">Documentation ↗</a></div></div>
-<figure class="diagram"><figcaption><span><i class="cross">✣</i> Platform topology</span><small>System diagram</small></figcaption>
-<svg viewBox="0 0 500 310" role="img" aria-label="Ingress routes requests to a serving release. A separate compute queue dispatches background workers."><defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#343b39" stroke-width=".6"/></pattern><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7l7-7" stroke="#cca267" stroke-width=".9"/></pattern></defs><rect width="500" height="310" fill="url(#grid)"/><g stroke-linejoin="round"><g stroke="#7b9d91" fill="#1c302a"><path d="m64 213 145-72 142 64-146 75z"/><path d="m64 213 141 67 146-75v12l-146 75-141-68z" fill="#12211c"/></g><g stroke="#9faca4" fill="#303732"><path d="m64 154 145-72 142 64-146 75z"/><path d="m64 154 141 67 146-75v12l-146 75-141-68z" fill="#191f1c"/></g><g stroke="#ecc18a" fill="#493a28"><path d="m64 91 145-72 142 64-146 75z"/><path d="m64 91 145-72 142 64-146 75z" fill="url(#hatch)"/><path d="m64 91 141 67 146-75v12l-146 75-141-68z" fill="#30281e"/></g><g fill="none" stroke="#84918b" stroke-dasharray="3 5"><path d="M64 103v49m0 15v44m141-42v49m0 16v44m146-182v47m0 16v45"/></g><g stroke="#c3b29a" fill="none"><path d="M276 59h80l13-13h22M292 122h71l9-9h19M284 188h73l15-14h19"/></g><g fill="#e1e5dc" font-family="monospace" font-size="12"><text x="396" y="49">Ingress</text><text x="396" y="116">Runtime</text><text x="396" y="177">Workers</text></g></g></svg>
-<div class="legend"><span><i></i> Deployment</span><span><i></i> Compute</span></div></figure></section>
-<section id="evidence" class="evidence"><div class="wrap"><div class="evidence-head"><h2>Sydney rehearsal</h2><span>Historical AWS measurements · ap-southeast-2</span></div><div class="numbers"><div><strong>1,237</strong><span>HTTP requests sampled</span></div><div><strong>0</strong><span>Observed request errors</span></div><div><strong>11.357<span>s</span></strong><span>Rollback under traffic</span></div><div><strong>8<span> / batch</span></strong><span>Parallel thumbnails</span></div></div></div></section>
-<section id="explorer" class="wrap section"><div class="sectionhead"><div><p class="eyeline">Interactive preview</p><h2>Platform playground</h2></div><p>Explore a recorded release or run the thumbnail preview in your browser.</p></div>
-<div class="console"><div class="tabbar" aria-label="Playground views"><button id="release-tab" aria-pressed="true">↗ &nbsp; Release replay</button><button id="compute-tab" aria-pressed="false">▧ &nbsp; Compute lab</button><small>Isolated demo</small></div>
-<div id="release"><div class="play-head"><div><small>AWS rehearsal replay</small><h3 id="phase"></h3></div><code id="step-count"></code></div><div class="steps" id="steps"></div><div class="play-foot"><p id="description" aria-live="polite"></p><button id="next">Next phase →</button></div></div>
-<div id="compute" hidden><div class="play-head"><div><small>Browser-only sample · Canvas</small><h3>Thumbnail playground</h3></div></div><div class="compare"><figure><figcaption>Source image</figcaption><img id="source" src="./sample.png" alt="Abstract sample artwork"></figure><figure><figcaption>PNG output</figcaption><div id="output" aria-live="polite">Run the sample to see the result.</div></figure></div><div class="play-foot"><button id="generate" class="primary">Generate thumbnail →</button><a id="download" hidden download="clouddeploy-thumbnail.png">Download PNG ↓</a><span id="result" role="status"></span></div></div></div></section>
-<section id="architecture" class="wrap section"><div class="sectionhead"><div><p class="eyeline">Architecture</p><h2>Two execution paths.</h2></div><a href="https://github.com/Tarang06go/CloudDeploy-Pro/blob/main/docs/AWS.md">Deployment guide ↗</a></div><div class="paths"><article><small>01 / Application deployment</small><h3>Health-gated traffic switching</h3><p>GitHub pushes enter a signed webhook inbox. The executor builds the exact commit and probes its candidate before the gateway switches traffic.</p><code>GitHub → Executor → Gateway</code></article><article><small>02 / Background compute</small><h3>Queue-backed thumbnails</h3><p>Signed uploads land in S3. SQS dispatches Lambda workers, while DynamoDB records leases, attempts and results for each job.</p><code>S3 → SQS → Lambda → DynamoDB</code></article></div></section></main>
-<footer><div class="wrap"><a class="brand" href="#top"><i>ϟ</i>CloudDeploy Pro</a><a href="https://github.com/Tarang06go/CloudDeploy-Pro">Source code ↗</a></div></footer></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>CloudDeploy Pro — Unified Deployment &amp; Compute Platform</title>
+    <meta
+      name="description"
+      content="Health-gated Docker releases and asynchronous image processing. Explore the platform and verified Sydney rehearsal."
+    />
+    <link rel="stylesheet" href="./site.css" />
+    <script defer src="./site.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav class="wrap">
+        <a class="brand" href="#top"><i>ϟ</i>CloudDeploy <small>PRO</small></a>
+        <div class="navlinks">
+          <a href="#explorer">Playground</a><a href="#evidence">Benchmarks</a
+          ><a href="#architecture">Architecture</a>
+        </div>
+        <a class="repo" href="https://github.com/Tarang06go/CloudDeploy-Pro">GitHub ↗</a>
+      </nav>
+    </header>
+    <main id="top">
+      <section class="hero wrap">
+        <div class="copy">
+          <p class="eyeline"><span></span> Unified deployment &amp; compute platform</p>
+          <h1>Ship reliably.<br />Process<br /><em>asynchronously.</em></h1>
+          <p class="dek">
+            Health-gated releases and queue-backed image processing, in one developer workspace.
+          </p>
+          <div class="cta">
+            <a class="primary" href="#explorer">Explore playground <b>→</b></a
+            ><a class="secondary" href="https://github.com/Tarang06go/CloudDeploy-Pro#readme"
+              >Documentation ↗</a
+            >
+          </div>
+        </div>
+        <figure class="diagram">
+          <figcaption>
+            <span><i class="cross">✣</i> Platform topology</span><small>System diagram</small>
+          </figcaption>
+          <svg
+            viewBox="0 0 500 310"
+            role="img"
+            aria-label="Ingress routes requests to a serving release. A separate compute queue dispatches background workers."
+          >
+            <defs>
+              <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                <path d="M20 0H0V20" fill="none" stroke="#343b39" stroke-width=".6" />
+              </pattern>
+              <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse">
+                <path d="M0 7l7-7" stroke="#cca267" stroke-width=".9" />
+              </pattern>
+            </defs>
+            <rect width="500" height="310" fill="url(#grid)" />
+            <g stroke-linejoin="round">
+              <g stroke="#7b9d91" fill="#1c302a">
+                <path d="m64 213 145-72 142 64-146 75z" />
+                <path d="m64 213 141 67 146-75v12l-146 75-141-68z" fill="#12211c" />
+              </g>
+              <g stroke="#9faca4" fill="#303732">
+                <path d="m64 154 145-72 142 64-146 75z" />
+                <path d="m64 154 141 67 146-75v12l-146 75-141-68z" fill="#191f1c" />
+              </g>
+              <g stroke="#ecc18a" fill="#493a28">
+                <path d="m64 91 145-72 142 64-146 75z" />
+                <path d="m64 91 145-72 142 64-146 75z" fill="url(#hatch)" />
+                <path d="m64 91 141 67 146-75v12l-146 75-141-68z" fill="#30281e" />
+              </g>
+              <g fill="none" stroke="#84918b" stroke-dasharray="3 5">
+                <path d="M64 103v49m0 15v44m141-42v49m0 16v44m146-182v47m0 16v45" />
+              </g>
+              <g stroke="#c3b29a" fill="none">
+                <path d="M276 59h80l13-13h22M292 122h71l9-9h19M284 188h73l15-14h19" />
+              </g>
+              <g fill="#e1e5dc" font-family="monospace" font-size="12">
+                <text x="396" y="49">Ingress</text>
+                <text x="396" y="116">Runtime</text>
+                <text x="396" y="177">Workers</text>
+              </g>
+            </g>
+          </svg>
+          <div class="legend">
+            <span><i></i> Deployment</span><span><i></i> Compute</span>
+          </div>
+        </figure>
+      </section>
+      <section id="evidence" class="evidence">
+        <div class="wrap">
+          <div class="evidence-head">
+            <h2>Sydney rehearsal</h2>
+            <span>Historical AWS measurements · ap-southeast-2</span>
+          </div>
+          <div class="numbers">
+            <div><strong>1,237</strong><span>HTTP requests sampled</span></div>
+            <div><strong>0</strong><span>Observed request errors</span></div>
+            <div>
+              <strong>11.357<span>s</span></strong
+              ><span>Rollback under traffic</span>
+            </div>
+            <div>
+              <strong>8<span> / batch</span></strong
+              ><span>Parallel thumbnails</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="explorer" class="wrap section">
+        <div class="sectionhead">
+          <div>
+            <p class="eyeline">Interactive preview</p>
+            <h2>Platform playground</h2>
+          </div>
+          <p>Explore a recorded release or run the thumbnail preview in your browser.</p>
+        </div>
+        <div class="console">
+          <div class="tabbar" aria-label="Playground views">
+            <button id="release-tab" aria-pressed="true">↗ &nbsp; Release replay</button
+            ><button id="compute-tab" aria-pressed="false">▧ &nbsp; Compute lab</button
+            ><small>Isolated demo</small>
+          </div>
+          <div id="release">
+            <div class="play-head">
+              <div>
+                <small>AWS rehearsal replay</small>
+                <h3 id="phase"></h3>
+              </div>
+              <code id="step-count"></code>
+            </div>
+            <div class="steps" id="steps"></div>
+            <div class="play-foot">
+              <p id="description" aria-live="polite"></p>
+              <button id="next">Next phase →</button>
+            </div>
+          </div>
+          <div id="compute" hidden>
+            <div class="play-head">
+              <div>
+                <small>Browser-only sample · Canvas</small>
+                <h3>Thumbnail playground</h3>
+              </div>
+            </div>
+            <div class="compare">
+              <figure>
+                <figcaption>Source image</figcaption>
+                <img id="source" src="./sample.png" alt="Abstract sample artwork" />
+              </figure>
+              <figure>
+                <figcaption>PNG output</figcaption>
+                <div id="output" aria-live="polite">Run the sample to see the result.</div>
+              </figure>
+            </div>
+            <div class="play-foot">
+              <button id="generate" class="primary">Generate thumbnail →</button
+              ><a id="download" hidden download="clouddeploy-thumbnail.png">Download PNG ↓</a
+              ><span id="result" role="status"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <details class="workspace-preview wrap">
+        <summary>View private workspace screenshot</summary>
+        <img
+          loading="lazy"
+          src="./workspace.png"
+          alt="Recorded private workspace overview with release activity, application health and recent deployments"
+        />
+      </details>
+      <section id="architecture" class="wrap section">
+        <div class="sectionhead">
+          <div>
+            <p class="eyeline">Architecture</p>
+            <h2>Two execution paths.</h2>
+          </div>
+          <a href="https://github.com/Tarang06go/CloudDeploy-Pro/blob/main/docs/AWS.md"
+            >Deployment guide ↗</a
+          >
+        </div>
+        <div class="paths">
+          <article>
+            <small>01 / Application deployment</small>
+            <h3>Health-gated traffic switching</h3>
+            <p>
+              GitHub pushes enter a signed webhook inbox. The executor builds the exact commit and
+              probes its candidate before the gateway switches traffic.
+            </p>
+            <code>GitHub → Executor → Gateway</code>
+          </article>
+          <article>
+            <small>02 / Background compute</small>
+            <h3>Queue-backed thumbnails</h3>
+            <p>
+              Signed uploads land in S3. SQS dispatches Lambda workers, while DynamoDB records
+              leases, attempts and results for each job.
+            </p>
+            <code>S3 → SQS → Lambda → DynamoDB</code>
+          </article>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a class="brand" href="#top"><i>ϟ</i>CloudDeploy Pro</a
+        ><a href="https://github.com/Tarang06go/CloudDeploy-Pro">Source code ↗</a>
+      </div>
+    </footer>
+  </body>
+</html>
