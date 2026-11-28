@@ -19,7 +19,7 @@ Parameters:
     Description: Encrypted gp3 root disk in GiB.
   RepoUrl:
     Type: String
-    AllowedPattern: 'https://github\.com/[A-Za-z0-9-]+/clouddeploy-pro(\.git)?'
+    AllowedPattern: 'https://github\.com/[A-Za-z0-9-]+/(?i:clouddeploy-pro)(\.git)?'
   Branch:
     Type: String
     Default: main

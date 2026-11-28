@@ -23,3 +23,7 @@ The extended integration run completed eight jobs in 1.645 seconds, rejected an 
 Verified the rollout and jobs benchmarks, Compose override and four MediaLab assets against Git and disk. No restoration was needed. Windows Edge completed a fresh upload and verified dashboard measurements. The private Caddy configuration returned HTTP 200 under full certificate verification for the dashboard, readiness, MediaLab and identity URLs. The 93-test PostgreSQL-backed suite and four CloudFormation templates passed. Local secrets remained untracked. Gitleaks identified two historical job idempotency fixtures, each excluded by its exact commit/file/rule/line fingerprint. Upstream redistribution permission, the AWS credit balance and live cloud operation are still unverified.
 
 Two consecutive Windows launches returned the same live deployment ID. The published ports stayed on loopback, and gateway port 8090 remained internal.
+
+## Sydney preflight and local regression
+
+AWS authenticated the new profile in ap-southeast-2 and reported an active FREE plan. Regional service reads, five CloudFormation template validations and the EC2 launch dry run succeeded. IAM simulation with Sydney request context allowed the checked regional creation actions. These are preflight checks. Cloud benchmarks and hosted CI remain pending. The Windows launcher, the Edge thumbnail/dashboard check and all 93 local regression tests passed. No workload was provisioned.

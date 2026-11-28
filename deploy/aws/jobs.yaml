@@ -111,7 +111,8 @@ Resources:
       Role: !GetAtt WorkerRole.Arn
       MemorySize: 512
       Timeout: 30
-      ReservedConcurrentExecutions: 5
+      # The FREE demo account has five regional executions. Both mappings
+      # cap their own concurrency; use the account pool for scheduled recovery.
       LoggingConfig: {LogGroup: !Ref Logs}
       Environment:
         Variables:

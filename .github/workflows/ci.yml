@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  AWS_REGION: ${{ vars.AWS_REGION }}
   DEPLOY_ROLE_ARN: ${{ vars.DEPLOY_ROLE_ARN }}
   STACK_NAME: ${{ vars.STACK_NAME }}
 

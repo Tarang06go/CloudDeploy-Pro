@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: {contents: read, id-token: write}
     env:
-      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_STACK: ${{ vars.ECR_STACK }}
     steps:
       - uses: actions/checkout@v4

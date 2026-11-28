@@ -1,6 +1,6 @@
 # CloudDeploy Pro
 
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6) ![Docker](https://img.shields.io/badge/Docker-2496ED) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1) ![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) ![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900?logo=awslambda&logoColor=white)
 
 Deploy stateless Docker applications under continuous traffic and run image-processing jobs through the same project dashboard. MediaLab is the reference client. PostgreSQL owns release state. DynamoDB owns thumbnail state.
 
@@ -59,6 +59,10 @@ node scripts/benchmark-jobs.mjs
 
 The rollout benchmark restarts the selected stack's executor. Run it on a disposable stack. Delete projects using the dashboard to remove managed containers and project volumes. Then use `docker compose -f docker-compose.yaml -f compose.local.yaml down` to stop the platform. PostgreSQL data persists.
 
+## AWS verification
+
+The Sydney preflight verified identity, regional service reads, all five CloudFormation templates and an EC2 launch dry run. End-to-end cloud timings, deployed URLs and hosted CI results are pending.
+
 ## Results suitable for a résumé
 
 - Implemented health-gated Docker releases and measured 344 continuous local HTTP requests with zero observed errors across deployment, failed readiness, rollback and executor restart. Rollback took 2.047 seconds in that run.
@@ -67,6 +71,18 @@ The rollout benchmark restarts the selected stack's executor. Run it on a dispos
 This is a single-host trusted-operator project. Root access to Docker implies host control. Database administrators can read project configuration. Logs can contain arbitrary application output, including transformed secrets. Production requires an admin password and a session-signing secret. Restrict access to MediaLab because its visitors share a project and can see that project's processing history.
 
 See [verification evidence](PROGRESS.md), [AWS deployment](docs/AWS.md) and [upstream provenance](docs/PROVENANCE.md).
+
+## Interview notes
+
+| Question | Design choice and evidence |
+|---|---|
+| When does traffic switch? | Only after a deployment-specific container passes HTTP readiness and PostgreSQL commits the live pointer. During the failed rollout, all 139 sampled responses came from the previous release. |
+| What happens if dispatch crashes? | The service sends before marking the job queued. A sweep can send again. A conditional processing lease and deterministic output key make the redelivery safe. |
+| What would fail on a host outage? | Application serving, Docker image availability and PostgreSQL depend on one host. Restart reconciliation covers process restarts. Multi-host availability and off-host database recovery require additional infrastructure. |
+
+## Troubleshooting
+
+If the Windows dashboard is offline, run the launcher and check its printed project URL. In Ubuntu, run `docker compose ls` to identify this checkout’s stack, then inspect `docker compose -p STACK -f docker-compose.yaml -f compose.local.yaml ps`. The API readiness endpoint reports database and executor status. A missing thumbnail result is a separate failure path: inspect job-worker logs locally, or the Lambda log group, retry count and dead-letter state on AWS.
 
 ## Demo recording
 

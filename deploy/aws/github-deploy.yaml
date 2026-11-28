@@ -4,6 +4,11 @@ Description: >-
   send SSM commands to instances of the clouddeploy-pro stack.
 
 Parameters:
+  CreateGitHubProvider:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Create a dedicated provider only if the account has no GitHub OIDC provider.
   WorkerRepositoryArn:
     Type: String
     Default: ''
@@ -22,8 +27,15 @@ Parameters:
     Description: Name of the platform CloudFormation stack
 
 Conditions:
+  NewProvider: !Equals [!Ref CreateGitHubProvider, 'true']
   PublishWorker: !Not [!Equals [!Ref WorkerRepositoryArn, '']]
 Resources:
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: NewProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
   WorkerPushRole:
     Type: AWS::IAM::Role
     Condition: PublishWorker
@@ -32,7 +44,7 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: {Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'}
+            Principal: {Federated: !If [NewProvider, !Ref GitHubProvider, !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com']}
             Action: sts:AssumeRoleWithWebIdentity
             Condition:
               StringEquals:
@@ -56,7 +68,7 @@ Resources:
         Statement:
           - Effect: Allow
             Principal:
-              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+              Federated: !If [NewProvider, !Ref GitHubProvider, !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com']
             Action: sts:AssumeRoleWithWebIdentity
             Condition:
               StringEquals:

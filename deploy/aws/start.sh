@@ -7,13 +7,17 @@ export AWS_REGION DOMAIN NODE_ENV=production
 aws_host() { docker run --rm --network host -e AWS_REGION amazon/aws-cli:2.27.50 "$@"; }
 ADMIN_PASSWORD=$(aws_host ssm get-parameter --with-decryption --name "/$STACK_NAME/admin-password" --query Parameter.Value --output text)
 install -d -m 700 /var/lib/clouddeploy-pro
-for key in session-secret postgres-password; do
+for key in session-secret postgres-password github-webhook-secret; do
   file=/var/lib/clouddeploy-pro/$key
   if [[ ! -s "$file" ]]; then openssl rand -hex 32 > "$file"; fi
 done
 SESSION_SECRET=$(cat /var/lib/clouddeploy-pro/session-secret)
 POSTGRES_PASSWORD=$(cat /var/lib/clouddeploy-pro/postgres-password)
 export ADMIN_PASSWORD SESSION_SECRET POSTGRES_PASSWORD
+GITHUB_WEBHOOK_SECRET=$(cat /var/lib/clouddeploy-pro/github-webhook-secret)
+repo_url=$(git remote get-url origin)
+TRUSTED_REPOSITORIES=${TRUSTED_REPOSITORIES:-${repo_url%.git}}
+export GITHUB_WEBHOOK_SECRET TRUSTED_REPOSITORIES
 export APP_MEMORY_MB=256 MAX_PROJECTS=5 DATABASE_POOL_MAX=5 AUTO_STOP_IDLE_MINUTES=30
 export APP_DOMAIN="$DOMAIN" APP_PUBLIC_HOST=localhost WEB_ORIGIN=http://localhost:3000 SECURE_COOKIES=false
 export NEXT_PUBLIC_API_BASE_URL=/api
