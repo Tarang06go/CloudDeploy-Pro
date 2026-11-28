@@ -15,6 +15,7 @@ import {
 /** Scriptable Runtime for controller tests. */
 export class FakeRuntime implements Runtime {
   readonly apps = new Map<string, { spec: AppSpec; state: AppState }>();
+  readonly versions = new Map<string, {spec: AppSpec; state: AppState}>();
   readonly deployed: AppSpec[] = [];
   readonly removed: string[] = [];
   /** Images that fail to "pull". */
@@ -37,7 +38,7 @@ export class FakeRuntime implements Runtime {
     }
     this.deployed.push(spec);
     const crashed = this.initialState === "exited" || this.initialState === "restarting";
-    this.apps.set(spec.projectId, {
+    const instance = {
       spec,
       state: {
         state: this.initialState,
@@ -46,11 +47,14 @@ export class FakeRuntime implements Runtime {
         restartCount: this.initialState === "restarting" ? 1 : 0,
         startedAt: this.initialState === "starting" ? null : new Date(this.clock()),
       },
-    });
+    } satisfies {spec: AppSpec; state: AppState};
+    this.apps.set(spec.projectId, instance);
+    this.versions.set(spec.deploymentId, instance);
   }
 
-  async inspect(projectId: string): Promise<AppState> {
-    return this.apps.get(projectId)?.state ?? { state: "missing" };
+  async inspect(projectId: string, releaseId?: string): Promise<AppState> {
+    if (!this.apps.has(projectId)) return {state: "missing"};
+    return (releaseId ? this.versions.get(releaseId) : this.apps.get(projectId))?.state ?? {state:"missing"};
   }
 
   readonly removedImages: string[] = [];
@@ -59,9 +63,11 @@ export class FakeRuntime implements Runtime {
     this.removedImages.push(image);
   }
 
-  async remove(projectId: string): Promise<void> {
+  async remove(projectId: string, releaseId?: string): Promise<void> {
     this.removed.push(projectId);
-    this.apps.delete(projectId);
+    if (releaseId) this.versions.delete(releaseId);
+    const remaining = [...this.versions.values()].reverse().find(x => x.spec.projectId === projectId);
+    if (releaseId && remaining) this.apps.set(projectId, remaining); else this.apps.delete(projectId);
   }
 
   readonly removedData: string[] = [];

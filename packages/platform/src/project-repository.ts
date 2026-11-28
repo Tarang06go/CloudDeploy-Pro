@@ -28,7 +28,13 @@ export interface ProjectRecord {
   updatedAt: Date;
 }
 
+export interface ReleaseConfig {
+  env: Record<string, string>; healthCheckPath: string; containerPort: number | null;
+  branch: string | null; dockerfilePath: string | null; composeService: string | null;
+}
+
 export interface DeploymentRecord {
+  snapshot?: ReleaseConfig | null;
   id: string;
   projectId: string;
   status: DeploymentStatus;
@@ -223,6 +229,7 @@ interface ProjectRow {
 
 /** Deployment columns as returned directly, or as JSON (timestamps as strings). */
 interface DeploymentRow {
+  config_snapshot: ReleaseConfig | null;
   id: string;
   project_id: string;
   status: DeploymentStatus;
@@ -276,6 +283,7 @@ function toDeployment(row: DeploymentRow): DeploymentRecord {
   return {
     id: row.id,
     projectId: row.project_id,
+    snapshot: row.config_snapshot,
     status: row.status,
     imageRef: row.image_ref,
     commitSha: row.commit_sha,
@@ -301,7 +309,7 @@ const PROJECT_COLUMNS = `p.id, p.name, p.source_type, p.image, p.repo_url, p.bra
 /** Everything except the (large) build log. */
 const DEPLOYMENT_COLUMNS = `d.id, d.project_id, d.status, d.image_ref, d.commit_sha, d.dockerfile_path,
   d.context_path, d.container_port, d.compose, d.rollback_of, d.failure_reason, d.created_at, d.updated_at, d.started_at,
-  d.deploy_started_at, d.finished_at`;
+  d.deploy_started_at, d.finished_at, d.config_snapshot`;
 
 /** A project with its latest and live deployments as JSON columns. */
 const PROJECT_WITH_DEPLOYMENTS = `SELECT ${PROJECT_COLUMNS},

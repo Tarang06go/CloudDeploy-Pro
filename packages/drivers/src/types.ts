@@ -35,6 +35,7 @@ export type AppState =
       state: "starting" | "running" | "restarting" | "exited";
       /** Deployment whose version this container runs, from its labels. */
       deploymentId: string | null;
+      imageId?: string;
       exitCode: number | null;
       restartCount: number;
       /** When the container last started; null if it never has. */
@@ -52,9 +53,9 @@ export interface Runtime {
    * Throws DeployError with a user-facing reason when that fails.
    */
   deploy(spec: AppSpec): Promise<void>;
-  inspect(projectId: string): Promise<AppState>;
+  inspect(projectId: string, releaseId?: string): Promise<AppState>;
   /** Remove the project's containers. Succeeds if they are already gone. */
-  remove(projectId: string): Promise<void>;
+  remove(projectId: string, releaseId?: string): Promise<void>;
   /** Remove what outlives redeploys: the project's volumes and network. */
   removeData(projectId: string): Promise<void>;
   /** Stop the project's containers, keeping them (and their data) for a later start. */
@@ -68,17 +69,19 @@ export interface Runtime {
    * The last lines a container wrote. `service` picks a compose service
    * (default: the public one). Null if there is no such container.
    */
-  logs(projectId: string, service: string | null, tail: number): Promise<string | null>;
+  logs(projectId: string, service: string | null, tail: number, releaseId?: string): Promise<string | null>;
   /**
    * Bytes the public container has received so far, or null if it is not
    * running. A change means the app had traffic (used for auto-stop).
    */
-  receivedBytes(projectId: string): Promise<number | null>;
+  retire?(projectId: string, activeId: string): Promise<void>;
+  receivedBytes(projectId: string, releaseId?: string): Promise<number | null>;
   /** Delete an image built for the project. Succeeds if it is already gone. */
   removeImage(image: string): Promise<void>;
 }
 
 export interface AppTarget {
+  releaseId?: string;
   projectId: string;
   containerPort: number;
   publicPort: number;
@@ -94,6 +97,7 @@ export interface Router {
 }
 
 export interface BuildRequest {
+  commitSha?: string;
   projectId: string;
   deploymentId: string;
   /** Canonical https://github.com/<owner>/<repo> URL. */
@@ -141,7 +145,7 @@ export class DeployError extends Error {
 }
 
 /** Name of the container (or service) that runs a project's app. */
-export const appName = (projectId: string) => `cp-app-${projectId}`;
+export const appName = (projectId: string, releaseId?: string) => releaseId ? `cp-release-${releaseId}` : `cp-app-${projectId}`;
 
 /** Container of a compose service other than the public one. */
 export const serviceContainerName = (projectId: string, service: string) =>

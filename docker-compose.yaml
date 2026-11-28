@@ -21,6 +21,7 @@ x-database-env: &database-env
 
 services:
   postgres:
+    restart: unless-stopped
     image: docker.io/library/postgres:17-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-app}
@@ -48,54 +49,57 @@ services:
   api:
     build: { context: ., target: api }
     image: localhost/clouddeploy-pro-api:latest
-    environment:
+    environment: &api-env
       <<: *database-env
-      API_PORT: 3001
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
-      PLATFORM_DRIVER: local
-      DOCKER_SOCKET: /var/run/docker.sock
-      APP_NETWORK: clouddeploy-pro-apps
-      APP_PORT_RANGE: ${APP_PORT_RANGE:-8001-8050}
-      APP_PUBLIC_HOST: ${APP_PUBLIC_HOST:-localhost}
-      # Set on a server with the proxy: apps get https://<project>.$APP_DOMAIN.
       APP_DOMAIN: ${APP_DOMAIN:-}
-      # The API joins the apps network and checks apps by container name.
-      APP_PROBE_VIA: network
-      APP_MEMORY_MB: ${APP_MEMORY_MB:-512}
-      APP_CPUS: ${APP_CPUS:-0.5}
+      APP_PUBLIC_HOST: ${APP_PUBLIC_HOST:-localhost}
+      APP_PORT_RANGE: ${APP_PORT_RANGE:-8001-8050}
       MAX_PROJECTS: ${MAX_PROJECTS:-10}
-      DEPLOY_HEALTH_TIMEOUT_SECONDS: ${DEPLOY_HEALTH_TIMEOUT_SECONDS:-120}
-      BUILD_TIMEOUT_SECONDS: ${BUILD_TIMEOUT_SECONDS:-900}
-      AUTO_STOP_IDLE_MINUTES: ${AUTO_STOP_IDLE_MINUTES:-120}
-      # Login for the dashboard; empty turns it off (local development).
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
-    # Local development only: the container engine socket gives the API full
-    # control of the host's containers. The socket is only writable by root
-    # and the docker group, so the API runs as root here; SELinux labelling is
-    # disabled so it may open the socket. The production image runs as an
-    # unprivileged user.
-    user: "0"
-    security_opt: ["label=disable"]
-    volumes:
-      - ${HOST_CONTAINER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-    ports:
-      - "127.0.0.1:${API_PORT:-3001}:3001"
-    networks: [default, apps]
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+    volumes: ["executor-rpc:/run/clouddeploy:ro"]
+    ports: ["127.0.0.1:${API_PORT:-3001}:3001"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://localhost:3001/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
-        ]
-      interval: 5s
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
       timeout: 3s
-      retries: 12
+      retries: 20
+    restart: unless-stopped
+
+  gateway:
+    image: localhost/clouddeploy-pro-api:latest
+    container_name: clouddeploy-pro-gateway
+    command: ["node", "apps/api/dist/gateway.js"]
+    environment:
+      APP_PORT_RANGE: ${APP_PORT_RANGE:-8001-8050}
+    ports: ["127.0.0.1:${APP_PORT_RANGE:-8001-8050}:${APP_PORT_RANGE:-8001-8050}"]
+    depends_on: [api]
+    restart: unless-stopped
+
+  executor:
+    image: localhost/clouddeploy-pro-api:latest
+    command: ["node", "apps/api/dist/executor.js"]
+    user: "0"
+    environment:
+      <<: *api-env
+      APP_PROBE_VIA: network
+      GATEWAY_CONTAINER: clouddeploy-pro-gateway
+      APP_MEMORY_MB: ${APP_MEMORY_MB:-512}
+      APP_CPUS: ${APP_CPUS:-0.5}
+      DEPLOY_HEALTH_TIMEOUT_SECONDS: ${DEPLOY_HEALTH_TIMEOUT_SECONDS:-120}
+      BUILD_TIMEOUT_SECONDS: ${BUILD_TIMEOUT_SECONDS:-900}
+      AUTO_STOP_IDLE_MINUTES: ${AUTO_STOP_IDLE_MINUTES:-120}
+      CONTROLLER_INTERVAL_MS: ${CONTROLLER_INTERVAL_MS:-2000}
+      TRUSTED_REPOSITORIES: ${TRUSTED_REPOSITORIES:-}
+    volumes:
+      - ${HOST_CONTAINER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - executor-rpc:/run/clouddeploy
+    depends_on: [gateway, migrate]
     restart: unless-stopped
 
   web:
@@ -112,10 +116,6 @@ services:
       api: { condition: service_healthy }
     restart: unless-stopped
 
-networks:
-  # User apps live here, away from the database on the default network.
-  apps:
-    name: clouddeploy-pro-apps
-
 volumes:
+  executor-rpc:
   postgres-data:

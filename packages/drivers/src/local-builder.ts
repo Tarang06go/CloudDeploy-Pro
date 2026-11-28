@@ -30,6 +30,7 @@ import {
 } from "./types.js";
 
 export interface LocalBuilderOptions {
+  trustedRepositories?: string[];
   /** Docker or Podman API socket that runs the build. */
   socketPath: string;
   /** Directory for temporary clones; each build gets its own folder, removed afterwards. */
@@ -117,6 +118,7 @@ export class LocalBuilder implements Builder {
 
   async build(request: BuildRequest): Promise<BuildResult> {
     const { repoUrl, branch, signal, onLog } = request;
+    if (this.options.trustedRepositories && !this.options.trustedRepositories.some(url => url.toLowerCase() === repoUrl.toLowerCase())) throw new DeployError("Repository is not on the operator allowlist.");
     await mkdir(this.options.workDir, { recursive: true });
     const workDir = await mkdtemp(join(this.options.workDir, "build-"));
     const source = join(workDir, "src");
@@ -157,9 +159,16 @@ export class LocalBuilder implements Builder {
         }
         throw new DeployError(`Could not clone ${repoUrl}: ${shorten(message)}`);
       }
+      if (request.commitSha) {
+        if (!/^[0-9a-f]{40}$/.test(request.commitSha)) throw new DeployError("Invalid commit SHA");
+        const options = {cwd:source,signal,timeoutMs:120000};
+        await run("git", ["fetch","--depth=1","origin",request.commitSha], options);
+        await run("git", ["checkout","--detach",request.commitSha], options);
+      }
       const commitSha = (
         await run("git", ["rev-parse", "HEAD"], { cwd: source, signal, timeoutMs: 10_000 })
       ).trim();
+      if (request.commitSha && request.commitSha !== commitSha) throw new DeployError("Unexpected checkout commit");
       onLog(`==> Commit ${commitSha}\n`);
 
       // 2. A compose file at the root wins, unless the user chose a Dockerfile.

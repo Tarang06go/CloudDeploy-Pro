@@ -171,6 +171,13 @@ export class DockerEngine {
   }
 
   /** Remove a network. Succeeds if it does not exist. */
+  async disconnectNetwork(network: string, container: string) {
+    const info = await this.inspectContainer(container);
+    if (!info?.NetworkSettings.Networks[network]) return;
+    const response = await this.call("POST", `/networks/${encodeURIComponent(network)}/disconnect`, { Container: container });
+    if (![200, 404].includes(response.status)) throw new EngineError(response.status, response.body);
+  }
+
   async removeNetwork(name: string): Promise<void> {
     const response = await this.call("DELETE", `/networks/${encodeURIComponent(name)}`);
     if (response.status !== 204 && response.status !== 200 && response.status !== 404) {
@@ -269,6 +276,8 @@ export function demultiplex(buffer: Buffer): string {
 }
 
 export interface ContainerInspect {
+  Image: string;
+  NetworkSettings: { Networks: Record<string, unknown> };
   State: {
     Status: "created" | "running" | "paused" | "restarting" | "removing" | "exited" | "dead";
     ExitCode: number;

@@ -16,6 +16,7 @@ import {
 } from "@cloud-platform/platform";
 
 export interface ControllerOptions {
+  maxBuilds?: number;
   intervalMs: number;
   /** How long a build (clone + docker build) may take. */
   buildTimeoutMs: number;
@@ -169,6 +170,11 @@ export class DeploymentController {
   }
 
   private async advance(project: ProjectRecord, deployment: DeploymentRecord): Promise<void> {
+    const snapshot = deployment.snapshot;
+    if (snapshot) {
+      project = { ...project, containerPort: snapshot.containerPort, env: snapshot.env, healthCheckPath: snapshot.healthCheckPath,
+        source: project.source.type === "repo" ? { ...project.source, branch: snapshot.branch ?? undefined, dockerfilePath: snapshot.dockerfilePath ?? undefined, composeService: snapshot.composeService ?? undefined } : project.source };
+    }
     const log = this.logger.child({ projectId: project.id, deploymentId: deployment.id });
 
     switch (deployment.status) {
@@ -195,7 +201,7 @@ export class DeploymentController {
         }
         return;
       case "building":
-        if (!this.builds.has(deployment.id)) this.startBuild(project, deployment, log);
+        if (this.builds.size < (this.options.maxBuilds ?? 2) && !this.builds.has(deployment.id)) this.startBuild(project, deployment, log);
         return;
       case "deploying":
         return this.deploying(project, deployment, log);
@@ -245,6 +251,7 @@ export class DeploymentController {
           projectId: project.id,
           deploymentId: deployment.id,
           repoUrl: source.repoUrl,
+          commitSha: deployment.commitSha ?? undefined,
           branch: source.branch,
           dockerfilePath: source.dockerfilePath,
           composeService: source.composeService,
@@ -318,9 +325,9 @@ export class DeploymentController {
       // Apps that read $PORT listen where the platform expects; a user's PORT wins.
       // Compose apps get their environment from the compose file instead (the
       // project's variables fill in its ${VAR} references).
-      env: deployment.compose ? {} : { [PORT_ENV_VAR]: String(containerPort), ...project.env },
+      env: deployment.compose ? {} : { [PORT_ENV_VAR]: String(containerPort), ...(deployment.snapshot?.env ?? project.env) },
       publicPort: project.assignedPort,
-      pull: project.source.type === "image",
+      pull: project.source.type === "image" && !deployment.rollbackOf && !deployment.imageRef?.startsWith("sha256:"),
       ...(deployment.compose ? { compose: deployment.compose } : {}),
     };
   }
@@ -331,12 +338,13 @@ export class DeploymentController {
     log: Logger,
   ): Promise<void> {
     const spec = this.appSpec(project, deployment);
+    const releaseId = deployment.compose ? undefined : deployment.id;
 
     const fail = async (reason: string) => {
       // Only remove the container if it runs this (broken) version.
-      const state = await this.runtime.inspect(project.id);
+      const state = await this.runtime.inspect(project.id, releaseId);
       if (state.state !== "missing" && state.deploymentId === deployment.id) {
-        await this.runtime.remove(project.id);
+        await this.runtime.remove(project.id, releaseId);
       }
       if (
         await this.repository.transition(deployment.id, "deploying", "failed", {
@@ -344,7 +352,7 @@ export class DeploymentController {
         })
       ) {
         log.warn({ reason }, "deployment failed");
-        await this.restorePrevious(project, deployment, log);
+        if (deployment.compose) await this.restorePrevious(project, deployment, log);
       }
     };
 
@@ -354,7 +362,7 @@ export class DeploymentController {
       return fail(`The deployment did not finish within ${minutes} min.`);
     }
 
-    const state = await this.runtime.inspect(project.id);
+    const state = await this.runtime.inspect(project.id, releaseId);
 
     if (state.state === "missing" || state.deploymentId !== deployment.id) {
       log.info({ image: spec.image, port: spec.containerPort }, "starting app");
@@ -364,6 +372,11 @@ export class DeploymentController {
         if (error instanceof DeployError) return fail(error.reason);
         throw error;
       }
+      return;
+    }
+
+    if (state.state === "starting") {
+      await this.runtime.start(spec);
       return;
     }
 
@@ -382,13 +395,14 @@ export class DeploymentController {
 
     if (state.state === "running") {
       const healthy = await this.router.probe({
+        releaseId,
         projectId: project.id,
         containerPort: spec.containerPort,
         publicPort: project.assignedPort,
         healthCheckPath: project.healthCheckPath,
       });
       if (healthy) {
-        if (await this.repository.transition(deployment.id, "deploying", "live")) {
+        if (await this.repository.transition(deployment.id, "deploying", "live", !deployment.compose && state.imageId ? { imageRef: state.imageId } : {})) {
           log.info(
             { url: this.router.urlFor({ name: project.name, publicPort: project.assignedPort }) },
             "deployment live",
@@ -418,8 +432,10 @@ export class DeploymentController {
    * stop running apps that have been idle for too long.
    */
   private async reconcile(project: ProjectRecord, live: DeploymentRecord): Promise<void> {
+    const releaseId = live.compose ? undefined : live.id;
+    if (releaseId && live.finishedAt && this.now() - live.finishedAt.getTime() > 30000) await this.runtime.retire?.(project.id, releaseId);
     const log = this.logger.child({ projectId: project.id, deploymentId: live.id });
-    const state = await this.runtime.inspect(project.id);
+    const state = await this.runtime.inspect(project.id, releaseId);
 
     if (project.desiredState === "stopped") {
       this.activity.delete(project.id);
@@ -444,18 +460,18 @@ export class DeploymentController {
       return;
     }
     this.restartAttempts.delete(project.id);
-    if (state.state === "running") await this.checkIdle(project, log);
+    if (state.state === "running") await this.checkIdle(project, log, releaseId);
   }
 
   /** Sample the app's traffic and stop it once it has been idle for too long. */
-  private async checkIdle(project: ProjectRecord, log: Logger): Promise<void> {
+  private async checkIdle(project: ProjectRecord, log: Logger, releaseId?: string): Promise<void> {
     const idleTimeoutMs = this.options.idleTimeoutMs ?? 0;
     if (idleTimeoutMs <= 0) return;
     const now = this.now();
     const seen = this.activity.get(project.id);
     if (seen && now - seen.checkedAt < (this.options.activityIntervalMs ?? 60_000)) return;
 
-    const bytes = await this.runtime.receivedBytes(project.id);
+    const bytes = await this.runtime.receivedBytes(project.id, releaseId);
     if (bytes === null) return;
     let activeAt = Math.max(seen?.activeAt ?? 0, project.lastActiveAt.getTime());
     if (seen && bytes !== seen.bytes) {

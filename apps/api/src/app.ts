@@ -16,7 +16,9 @@ export interface AppDependencies {
   /** Resolve when every required dependency is reachable; reject otherwise. */
   readinessChecks: Record<string, () => Promise<void>>;
   /** Admin login; omitted or without a password, every request is allowed. */
+  webhook?: express.Router;
   auth?: AuthOptions;
+  resolvePort?: (port: number) => Promise<{host:string; port:number} | null>;
   /** Host-name routing for the reverse proxy, when apps get subdomains. */
   routing?: { repository: ProjectRepository; domain: string };
 }
@@ -37,6 +39,8 @@ export function createApp({
   readinessChecks,
   auth = { password: "", secureCookie: false },
   routing,
+  resolvePort,
+  webhook,
 }: AppDependencies) {
   const app = express();
   app.disable("x-powered-by");
@@ -71,9 +75,17 @@ export function createApp({
   });
   app.use(requestLogger);
   app.use(cors({ origin: allowedOrigins, credentials: true }));
+  if (webhook) app.use(webhook);
   app.use(express.json({ limit: "100kb" }));
   // Asked by the proxy, not the browser: before the login check.
   if (routing) app.use(createRoutes(routing.repository, routing.domain));
+  if (resolvePort) app.get("/routes/port/:port", async (req, res) => {
+    const port = Number(req.params.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {res.sendStatus(400);return;}
+    const target = await resolvePort(port);
+    if (!target) {res.sendStatus(503);return;}
+    res.json(target);
+  });
   app.use(authRouter);
   app.use(guard);
 

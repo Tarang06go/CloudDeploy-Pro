@@ -1,4 +1,4 @@
-import { LocalBuilder, LocalRouter, LocalRuntime } from "@cloud-platform/drivers";
+import { LocalRouter } from "@cloud-platform/drivers";
 import {
   createLogger,
   createPool,
@@ -7,9 +7,11 @@ import {
   PostgresProjectRepository,
   retry,
 } from "@cloud-platform/platform";
+import { githubPushes } from "./github.js";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
-import { DeploymentController } from "./controller.js";
+import { executorLogs, executorPing } from "./executor-rpc.js";
+import { appName } from "@cloud-platform/drivers";
 import { ProjectsService } from "./projects-service.js";
 
 const config = loadConfig();
@@ -18,16 +20,6 @@ const logger = createLogger("api", config.LOG_LEVEL);
 const pool = createPool(databaseSettingsFrom(config));
 const repository = new PostgresProjectRepository(pool);
 
-const runtime = new LocalRuntime({
-  socketPath: config.DOCKER_SOCKET,
-  network: config.APP_NETWORK || undefined,
-  memoryMb: config.APP_MEMORY_MB,
-  cpus: config.APP_CPUS,
-});
-const builder = new LocalBuilder({
-  socketPath: config.DOCKER_SOCKET,
-  workDir: config.BUILD_WORK_DIR,
-});
 const router = new LocalRouter({
   publicHost: config.APP_PUBLIC_HOST,
   probeVia: config.APP_PROBE_VIA,
@@ -37,28 +29,34 @@ const router = new LocalRouter({
 
 const readinessChecks = {
   database: () => repository.ping(),
-  containerEngine: () => runtime.ping(),
+  containerEngine: executorPing,
 };
 
 // Dependencies may still be starting (especially under Docker Compose).
-await retry(() => Promise.all(Object.values(readinessChecks).map((check) => check())), {
+await retry(() => repository.ping(), {
   attempts: 30,
   onRetry: (error, attempt, delayMs) =>
     logger.warn({ attempt, delayMs, err: errorSummary(error) }, "dependencies not ready, retrying"),
 });
-await runtime.prepare();
+
 
 const app = createApp({
   projects: new ProjectsService(
     repository,
     router,
-    runtime,
+    { logs: executorLogs },
     { portRange: config.APP_PORT_RANGE, maxProjects: config.MAX_PROJECTS },
     logger,
   ),
   logger,
   allowedOrigins: config.WEB_ORIGIN,
   readinessChecks,
+  webhook: githubPushes(pool,process.env.GITHUB_WEBHOOK_SECRET ?? ""),
+  resolvePort: async (port) => {
+    const result = await pool.query("SELECT p.id, d.id AS release, d.container_port, d.compose IS NOT NULL AS compose, d.config_snapshot IS NULL AS legacy FROM projects p JOIN deployments d ON d.project_id=p.id AND d.status='live' WHERE p.assigned_port=$1 AND p.deleted_at IS NULL AND p.desired_state='running'", [port]);
+    const row = result.rows[0];
+    return row ? {host: appName(row.id, row.compose || row.legacy ? undefined : row.release), port: row.container_port} : null;
+  },
   routing: config.APP_DOMAIN ? { repository, domain: config.APP_DOMAIN } : undefined,
   auth: {
     password: config.ADMIN_PASSWORD,
@@ -67,14 +65,7 @@ const app = createApp({
   },
 });
 
-const controller = new DeploymentController(repository, builder, runtime, router, logger, {
-  intervalMs: config.CONTROLLER_INTERVAL_MS,
-  buildTimeoutMs: config.BUILD_TIMEOUT_SECONDS * 1000,
-  healthTimeoutMs: config.DEPLOY_HEALTH_TIMEOUT_SECONDS * 1000,
-  deployTimeoutMs: config.DEPLOY_TIMEOUT_SECONDS * 1000,
-  idleTimeoutMs: config.AUTO_STOP_IDLE_MINUTES * 60_000,
-});
-controller.start();
+
 
 const server = app.listen(config.API_PORT, "0.0.0.0", () => {
   logger.info({ port: config.API_PORT, driver: config.PLATFORM_DRIVER }, "API listening");
@@ -87,7 +78,7 @@ async function shutdown(signal: string) {
   logger.info({ signal }, "shutting down");
   server.close();
   // Let the current controller step finish; the next start resumes from the database.
-  await controller.stop();
+
   await pool.end().catch(() => {});
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));

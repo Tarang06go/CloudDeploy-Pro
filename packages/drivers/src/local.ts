@@ -25,6 +25,7 @@ export interface LocalRuntimeOptions {
   memoryMb: number;
   cpus: number;
   pullTimeoutMs?: number;
+  networkPeers?: string[];
 }
 
 /** Keep engine messages short and on one line before showing them to users. */
@@ -62,14 +63,15 @@ export class LocalRuntime implements Runtime {
         : [];
     for (const image of new Set(pulls)) await this.pull(image);
 
-    // Replace whatever version is running. Phase 1 accepts the short gap.
-    await this.remove(spec.projectId);
+    // Compose owns project-scoped names and volumes. Stateless releases have their own identity.
+    if (spec.compose) await this.remove(spec.projectId);
+    await this.prepareProjectNetwork(spec.projectId);
 
     try {
       if (spec.compose) await this.startCompose(spec, spec.compose);
       else await this.startSingle(spec);
     } catch (error) {
-      await this.remove(spec.projectId).catch(() => {});
+      await this.remove(spec.projectId, spec.compose ? undefined : spec.deploymentId).catch(() => {});
       const message = error instanceof Error ? error.message : String(error);
       if (PORT_IN_USE.test(message)) {
         throw new DeployError(
@@ -103,8 +105,18 @@ export class LocalRuntime implements Runtime {
     };
   }
 
+  private async prepareProjectNetwork(projectId: string) {
+    const network = projectNetwork(projectId);
+    await this.engine.ensureNetwork(network, { [LABELS.project]: projectId });
+    for (const peer of this.options.networkPeers ?? []) {
+      const info = await this.engine.inspectContainer(peer);
+      if (!info) throw new DeployError("A platform network peer is unavailable.");
+      if (!info.NetworkSettings.Networks[network]) await this.engine.connectNetwork(network, peer, []);
+    }
+  }
+
   private async startSingle(spec: AppSpec): Promise<void> {
-    const name = appName(spec.projectId);
+    const name = appName(spec.projectId, spec.deploymentId);
     const port = `${spec.containerPort}/tcp`;
     await this.engine.createContainer(name, {
       Image: spec.image,
@@ -112,10 +124,11 @@ export class LocalRuntime implements Runtime {
       ExposedPorts: { [port]: {} },
       Labels: { [LABELS.project]: spec.projectId, [LABELS.deployment]: spec.deploymentId },
       HostConfig: {
-        PortBindings: { [port]: [{ HostIp: "", HostPort: String(spec.publicPort) }] },
+
         RestartPolicy: { Name: "unless-stopped" },
         ...this.limits(),
-        ...(this.options.network ? { NetworkMode: this.options.network } : {}),
+        NetworkMode: projectNetwork(spec.projectId),
+        SecurityOpt: ["no-new-privileges"], PidsLimit: 256,
       },
     });
     await this.engine.startContainer(name);
@@ -158,9 +171,7 @@ export class LocalRuntime implements Runtime {
           [LABELS.service]: service.name,
         },
         HostConfig: {
-          ...(isPublic
-            ? { PortBindings: { [port]: [{ HostIp: "", HostPort: String(spec.publicPort) }] } }
-            : {}),
+          SecurityOpt: ["no-new-privileges"], PidsLimit: 256,
           RestartPolicy:
             service.restart === "on-failure"
               ? { Name: "on-failure", MaximumRetryCount: 5 }
@@ -176,15 +187,13 @@ export class LocalRuntime implements Runtime {
       });
       // The public service, and services that publish ports (they get their own
       // URL through the proxy), also join the shared apps network.
-      if ((isPublic || service.httpPort) && this.options.network) {
-        await this.engine.connectNetwork(this.options.network, name, []);
-      }
+
       await this.engine.startContainer(name);
     }
   }
 
-  async inspect(projectId: string): Promise<AppState> {
-    const container = await this.engine.inspectContainer(appName(projectId));
+  async inspect(projectId: string, releaseId?: string): Promise<AppState> {
+    const container = await this.engine.inspectContainer(appName(projectId, releaseId));
     if (!container) return { state: "missing" };
     const status = container.State.Status;
     const state =
@@ -199,13 +208,15 @@ export class LocalRuntime implements Runtime {
     return {
       state,
       startedAt: startedAt && startedAt.getUTCFullYear() > 1970 ? startedAt : null,
+      imageId: container.Image,
       deploymentId: container.Config.Labels?.[LABELS.deployment] ?? null,
       exitCode: state === "exited" || state === "restarting" ? container.State.ExitCode : null,
       restartCount: container.RestartCount ?? 0,
     };
   }
 
-  async remove(projectId: string): Promise<void> {
+  async remove(projectId: string, releaseId?: string): Promise<void> {
+    if (releaseId) return this.engine.removeContainer(appName(projectId, releaseId));
     const names = new Set(await this.engine.listContainers(`${LABELS.project}=${projectId}`));
     names.add(appName(projectId));
     for (const name of names) await this.engine.removeContainer(name);
@@ -213,7 +224,7 @@ export class LocalRuntime implements Runtime {
 
   /** Container names of a version, in start order (dependencies first). */
   private containerNames(spec: AppSpec): string[] {
-    if (!spec.compose) return [appName(spec.projectId)];
+    if (!spec.compose) return [appName(spec.projectId, spec.deploymentId)];
     return spec.compose.services.map((service) =>
       service.name === spec.compose!.publicService
         ? appName(spec.projectId)
@@ -248,8 +259,8 @@ export class LocalRuntime implements Runtime {
     }
   }
 
-  async logs(projectId: string, service: string | null, tail: number): Promise<string | null> {
-    const name = service ? serviceContainerName(projectId, service) : appName(projectId);
+  async logs(projectId: string, service: string | null, tail: number, releaseId?: string): Promise<string | null> {
+    const name = service ? serviceContainerName(projectId, service) : appName(projectId, releaseId);
     // The public service of a compose app runs under the project's main name.
     const log = await this.engine.containerLogs(name, tail);
     if (log !== null || !service) return log;
@@ -259,14 +270,21 @@ export class LocalRuntime implements Runtime {
       : null;
   }
 
-  receivedBytes(projectId: string): Promise<number | null> {
-    return this.engine.receivedBytes(appName(projectId));
+  async retire(projectId: string, activeId: string) {
+    for (const name of await this.engine.listContainers(`${LABELS.project}=${projectId}`)) {
+      if (name !== appName(projectId, activeId)) await this.engine.removeContainer(name);
+    }
+  }
+
+  receivedBytes(projectId: string, releaseId?: string): Promise<number | null> {
+    return this.engine.receivedBytes(appName(projectId, releaseId));
   }
 
   async removeData(projectId: string): Promise<void> {
     for (const volume of await this.engine.listVolumes(`${LABELS.project}=${projectId}`)) {
       await this.engine.removeVolume(volume);
     }
+    for (const peer of this.options.networkPeers ?? []) await this.engine.disconnectNetwork(projectNetwork(projectId), peer);
     await this.engine.removeNetwork(projectNetwork(projectId));
   }
 
@@ -309,7 +327,7 @@ export class LocalRouter implements Router {
   async probe(target: AppTarget): Promise<boolean> {
     const base =
       this.options.probeVia === "network"
-        ? `http://${appName(target.projectId)}:${target.containerPort}`
+        ? `http://${appName(target.projectId, target.releaseId)}:${target.containerPort}`
         : `http://${this.options.probeHost ?? "127.0.0.1"}:${target.publicPort}`;
     try {
       const response = await fetch(`${base}${target.healthCheckPath}`, {
@@ -317,7 +335,7 @@ export class LocalRouter implements Router {
         signal: AbortSignal.timeout(this.options.probeTimeoutMs ?? 3_000),
       });
       await response.body?.cancel();
-      return response.status < 500;
+      return response.status >= 200 && response.status < 300;
     } catch {
       return false;
     }

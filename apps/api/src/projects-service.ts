@@ -107,7 +107,7 @@ export class ProjectsService {
   constructor(
     private readonly repository: ProjectRepository,
     private readonly router: Router,
-    private readonly runtime: Runtime,
+    private readonly runtime: Pick<Runtime, "logs">,
     private readonly limits: ProjectLimits,
     private readonly logger: Logger,
   ) {}
@@ -321,7 +321,7 @@ export class ProjectsService {
       throw new HttpError(400, "INVALID_INPUT", `tail must be between 1 and ${MAX_LOG_LINES}.`);
     }
     const chosen = service ?? live?.compose?.publicService ?? null;
-    const log = live ? await this.runtime.logs(id, service ?? null, lines) : null;
+    const log = live ? await this.runtime.logs(id, service ?? null, lines, live.compose ? undefined : live.id) : null;
     return { projectId: id, service: chosen, services, log: log ?? "" };
   }
 

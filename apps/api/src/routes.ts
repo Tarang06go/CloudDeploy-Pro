@@ -41,7 +41,7 @@ export function createRoutes(repository: ProjectRepository, domain: string): Rou
       if (project.deletedAt || !live?.containerPort) continue;
       const running = project.desiredState === "running";
       next.set(project.name, {
-        upstream: `${appName(project.id)}:${live.containerPort}`,
+        upstream: `${appName(project.id, live.compose || !live.snapshot ? undefined : live.id)}:${live.containerPort}`,
         running,
       });
       for (const service of routedServices(entry)) {
