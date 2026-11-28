@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { StatusPill } from "../../status-pill";
 import { RuntimeLogs } from "./runtime-logs";
+import { Processing } from "./processing";
 import { SettingsForm } from "./settings-form";
 
 const POLL_MS = 2_000;
@@ -70,8 +71,8 @@ export default function ProjectPage() {
 
   useEffect(() => {
     void refresh();
-    if (!settling) return;
-    const timer = window.setInterval(refresh, POLL_MS);
+
+    const timer = window.setInterval(refresh, settling ? POLL_MS : 10000);
     return () => window.clearInterval(timer);
   }, [refresh, settling]);
 
@@ -432,6 +433,7 @@ export default function ProjectPage() {
           </>
         )}
       </section>
+      {project && <Processing id={id} />}
     </main>
   );
 }

@@ -1,0 +1,30 @@
+x-jobs: &jobs
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+  JOBS_TABLE: thumbnails
+  JOBS_BUCKET: clouddeploy-local-images
+  JOBS_QUEUE_URL: http://emulator:5000/123456789012/thumbnail
+  SQS_ENDPOINT: http://emulator:5000
+  DDB_ENDPOINT: http://emulator:5000
+  S3_ENDPOINT: http://emulator:5000
+  PUBLIC_S3_ENDPOINT: http://localhost:5008
+services:
+  emulator:
+    image: motoserver/moto:5.1.11
+    ports: ["127.0.0.1:5008:5000"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/moto-api/')"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  api:
+    environment: *jobs
+  job-worker:
+    image: localhost/clouddeploy-pro-api:latest
+    command: ["node","packages/jobs/dist/emulator.js"]
+    environment: *jobs
+    depends_on:
+      emulator: {condition: service_healthy}
+      api: {condition: service_started}
+    restart: unless-stopped

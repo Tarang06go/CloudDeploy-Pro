@@ -1,3 +1,4 @@
+import { redact } from "./redaction.js";
 import { PORT_ENV_VAR } from "@cloud-platform/contracts";
 import {
   DeployError,
@@ -17,6 +18,7 @@ import {
 
 export interface ControllerOptions {
   maxBuilds?: number;
+  projectEnv?: (projectId: string) => Record<string,string>;
   intervalMs: number;
   /** How long a build (clone + docker build) may take. */
   buildTimeoutMs: number;
@@ -226,13 +228,14 @@ export class DeploymentController {
     const flush = async () => {
       if (!dirty) return;
       dirty = false;
-      await this.repository.setBuildLog(deployment.id, output).catch((error) => {
+      await this.repository.setBuildLog(deployment.id, redact(output,project.env)).catch((error) => {
         log.warn({ err: errorSummary(error) }, "could not save build log");
       });
     };
     const flusher = setInterval(() => void flush(), this.options.logFlushMs ?? 1_000);
 
     const fail = async (reason: string) => {
+      reason = redact(reason,project.env);
       output += `\n==> Failed: ${reason}\n`;
       dirty = true;
       if (
@@ -325,7 +328,7 @@ export class DeploymentController {
       // Apps that read $PORT listen where the platform expects; a user's PORT wins.
       // Compose apps get their environment from the compose file instead (the
       // project's variables fill in its ${VAR} references).
-      env: deployment.compose ? {} : { [PORT_ENV_VAR]: String(containerPort), ...(deployment.snapshot?.env ?? project.env) },
+      env: deployment.compose ? {} : { [PORT_ENV_VAR]: String(containerPort), ...(deployment.snapshot?.env ?? project.env), ...this.options.projectEnv?.(project.id) },
       publicPort: project.assignedPort,
       pull: project.source.type === "image" && !deployment.rollbackOf && !deployment.imageRef?.startsWith("sha256:"),
       ...(deployment.compose ? { compose: deployment.compose } : {}),
@@ -432,7 +435,8 @@ export class DeploymentController {
    * stop running apps that have been idle for too long.
    */
   private async reconcile(project: ProjectRecord, live: DeploymentRecord): Promise<void> {
-    const releaseId = live.compose ? undefined : live.id;
+    await this.runtime.prepareProjectNetwork?.(project.id);
+    const releaseId = live.compose || !live.snapshot ? undefined : live.id;
     if (releaseId && live.finishedAt && this.now() - live.finishedAt.getTime() > 30000) await this.runtime.retire?.(project.id, releaseId);
     const log = this.logger.child({ projectId: project.id, deploymentId: live.id });
     const state = await this.runtime.inspect(project.id, releaseId);

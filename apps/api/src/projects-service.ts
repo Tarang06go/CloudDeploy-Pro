@@ -1,3 +1,4 @@
+import { publicEnv, redact } from "./redaction.js";
 import {
   createProjectRequestSchema,
   isActiveDeployment,
@@ -110,6 +111,7 @@ export class ProjectsService {
     private readonly runtime: Pick<Runtime, "logs">,
     private readonly limits: ProjectLimits,
     private readonly logger: Logger,
+    private readonly projectSecrets:(id:string)=>Record<string,string>=()=>({}),
   ) {}
 
   toView({ project, latest, live }: ProjectWithLatest): ProjectView {
@@ -119,7 +121,7 @@ export class ProjectsService {
       source: project.source,
       containerPort: project.containerPort,
       healthCheckPath: project.healthCheckPath,
-      env: project.env,
+      env: publicEnv(project.env),
       url: this.router.urlFor({ name: project.name, publicPort: project.assignedPort }),
       serviceUrls: Object.fromEntries(
         routedServices({ project, latest, live }).map((service) => [
@@ -305,7 +307,7 @@ export class ProjectsService {
     service: string | undefined,
     tail: string | undefined,
   ): Promise<RuntimeLogResponse> {
-    const { live } = await this.findProject(id);
+    const { live,project } = await this.findProject(id);
     const services = live?.compose?.services.map((entry) => entry.name) ?? [];
     if (service && !services.includes(service)) {
       throw new HttpError(
@@ -322,7 +324,7 @@ export class ProjectsService {
     }
     const chosen = service ?? live?.compose?.publicService ?? null;
     const log = live ? await this.runtime.logs(id, service ?? null, lines, live.compose ? undefined : live.id) : null;
-    return { projectId: id, service: chosen, services, log: log ?? "" };
+    return { projectId: id, service: chosen, services, log: redact(log ?? "",{...project.env,...live?.snapshot?.env,...this.projectSecrets(id)}) };
   }
 
   private async findProject(id: string): Promise<ProjectWithLatest> {
@@ -349,7 +351,7 @@ export class ProjectsService {
     return {
       deploymentId: id,
       status: deployment.status,
-      log,
+      log: redact(log,{...deployment.snapshot?.env,...this.projectSecrets(deployment.projectId)}),
       truncated: log.length >= BUILD_LOG_MAX_CHARS,
     };
   }

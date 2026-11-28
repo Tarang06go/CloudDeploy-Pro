@@ -61,7 +61,10 @@ export class LocalRuntime implements Runtime {
       : spec.pull
         ? [spec.image]
         : [];
-    for (const image of new Set(pulls)) await this.pull(image);
+    for (const image of new Set(pulls)) {
+      // This exact tag is built locally by the MediaLab demonstration.
+      if (image !== "localhost/clouddeploy-pro-medialab:demo") await this.pull(image);
+    }
 
     // Compose owns project-scoped names and volumes. Stateless releases have their own identity.
     if (spec.compose) await this.remove(spec.projectId);
@@ -105,13 +108,13 @@ export class LocalRuntime implements Runtime {
     };
   }
 
-  private async prepareProjectNetwork(projectId: string) {
+  async prepareProjectNetwork(projectId: string) {
     const network = projectNetwork(projectId);
     await this.engine.ensureNetwork(network, { [LABELS.project]: projectId });
     for (const peer of this.options.networkPeers ?? []) {
       const info = await this.engine.inspectContainer(peer);
       if (!info) throw new DeployError("A platform network peer is unavailable.");
-      if (!info.NetworkSettings.Networks[network]) await this.engine.connectNetwork(network, peer, []);
+      if (!info.NetworkSettings.Networks[network]) await this.engine.connectNetwork(network, peer, peer === this.options.networkPeers?.[1] ? ["jobs-api"] : []);
     }
   }
 
@@ -270,6 +273,8 @@ export class LocalRuntime implements Runtime {
       : null;
   }
 
+  usage(projectId:string,releaseId?:string){return this.engine.usage(appName(projectId,releaseId));}
+
   async retire(projectId: string, activeId: string) {
     for (const name of await this.engine.listContainers(`${LABELS.project}=${projectId}`)) {
       if (name !== appName(projectId, activeId)) await this.engine.removeContainer(name);
@@ -326,7 +331,7 @@ export class LocalRouter implements Router {
 
   async probe(target: AppTarget): Promise<boolean> {
     const base =
-      this.options.probeVia === "network"
+      target.releaseId || this.options.probeVia === "network"
         ? `http://${appName(target.projectId, target.releaseId)}:${target.containerPort}`
         : `http://${this.options.probeHost ?? "127.0.0.1"}:${target.publicPort}`;
     try {

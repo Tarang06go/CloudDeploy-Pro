@@ -99,6 +99,14 @@ export class DockerEngine {
     return Object.values(stats.networks).reduce((sum, network) => sum + network.rx_bytes, 0);
   }
 
+  async usage(name: string) {
+    const r = await this.call("GET", `/containers/${encodeURIComponent(name)}/stats?stream=false&one-shot=true`);
+    if(r.status===404)return null;
+    if(r.status!==200)throw new EngineError(r.status,r.body);
+    const stats=JSON.parse(r.body);
+    return {sampledAt:stats.read,memoryBytes:stats.memory_stats?.usage??null,memoryLimitBytes:stats.memory_stats?.limit??null,cpuNs:stats.cpu_stats?.cpu_usage?.total_usage??null};
+  }
+
   /** Container details, or null if there is no such container. */
   async inspectContainer(name: string): Promise<ContainerInspect | null> {
     const response = await this.call("GET", `/containers/${encodeURIComponent(name)}/json`);

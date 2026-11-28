@@ -7,10 +7,11 @@ import {
   PostgresProjectRepository,
   retry,
 } from "@cloud-platform/platform";
+import { jobRoutes, projectToken } from "./jobs.js";
 import { githubPushes } from "./github.js";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
-import { executorLogs, executorPing } from "./executor-rpc.js";
+import { executorLogs, executorPing, executorUsage } from "./executor-rpc.js";
 import { appName } from "@cloud-platform/drivers";
 import { ProjectsService } from "./projects-service.js";
 
@@ -40,13 +41,17 @@ await retry(() => repository.ping(), {
 });
 
 
+const signingKey = (await pool.query("SELECT value FROM platform_secrets WHERE name='job-signing'")).rows[0].value;
 const app = createApp({
+  usage:async id=>{const live=(await repository.get(id))?.live;return live?executorUsage(id,live.compose?undefined:live.id):null;},
+  jobs: process.env.JOBS_TABLE ? guard => jobRoutes(repository, signingKey, guard) : undefined,
   projects: new ProjectsService(
     repository,
     router,
     { logs: executorLogs },
     { portRange: config.APP_PORT_RANGE, maxProjects: config.MAX_PROJECTS },
     logger,
+    id=>({CLOUDDEPLOY_JOB_TOKEN:projectToken(signingKey,id)}),
   ),
   logger,
   allowedOrigins: config.WEB_ORIGIN,

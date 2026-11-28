@@ -46,6 +46,7 @@ export type AppState =
 export interface Runtime {
   /** One-time setup at startup, such as creating the apps network. */
   prepare(): Promise<void>;
+  prepareProjectNetwork?(projectId:string):Promise<void>;
   /** Resolve if the container engine is reachable. */
   ping(): Promise<void>;
   /**

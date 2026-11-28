@@ -454,7 +454,13 @@ export class PostgresProjectRepository implements ProjectRepository {
     if (changes.composeService !== undefined) {
       columns.push(["compose_service", changes.composeService]);
     }
-    const assignments = columns.map(([column], index) => `${column} = $${index + 2}`);
+    const assignments = columns.map(([column], index) => {
+      const param = "$"+(index+2);
+      if(column!=="env")return column+" = "+param;
+      // Preserve redacted settings from a dashboard round trip under the UPDATE row lock.
+      return `env = COALESCE((SELECT jsonb_object_agg(key, CASE WHEN value = '"[redacted]"'::jsonb THEN p.env->key ELSE value END)
+        FROM jsonb_each(${param}::jsonb) WHERE value <> '"[redacted]"'::jsonb OR p.env ? key), '{}'::jsonb)`;
+    });
     const { rows } = await this.pool.query<ProjectRow>(
       `UPDATE projects AS p SET ${[...assignments, "updated_at = now()"].join(", ")}
         WHERE id = $1 AND deleted_at IS NULL

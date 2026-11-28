@@ -1,145 +1,98 @@
 import type {
-  JobHandler,
   JobSubmitRequest,
   JobSubmitResponse,
   JobView,
   ListJobsResponse,
-  JobInput,
-  JobOutput,
-} from "@cloud-platform/contracts";
-
+} from '@cloud-platform/contracts';
+export type {
+  JobView,
+  JobSubmitRequest,
+  JobSubmitResponse,
+  ListJobsResponse,
+} from '@cloud-platform/contracts';
 export interface CloudDeployClientOptions {
   baseUrl: string;
   projectId: string;
+  token?: string;
   fetch?: typeof fetch;
 }
-
 export class CloudDeployClient {
-  private readonly baseUrl: string;
-  private readonly projectId: string;
   private readonly fetchFn: typeof fetch;
-
-  constructor(options: CloudDeployClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/$/, "");
-    this.projectId = options.projectId;
-    this.fetchFn = options.fetch ?? fetch;
+  private readonly prefix: string;
+  constructor(private readonly options: CloudDeployClientOptions) {
+    this.prefix =
+      options.baseUrl.replace(/\/$/, '') +
+      '/api/projects/' +
+      encodeURIComponent(options.projectId) +
+      '/jobs';
+    this.fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
-
-  private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
-    const url = `${this.baseUrl}/api/projects/${this.projectId}${path}`;
-    const res = await this.fetchFn(url, {
-      ...options,
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await this.fetchFn(this.prefix + path, {
+      ...init,
+      credentials: 'same-origin',
       headers: {
-        "Content-Type": "application/json",
-        ...options.headers,
+        'content-type': 'application/json',
+        ...(this.options.token ? { authorization: 'Bearer ' + this.options.token } : {}),
+        ...init.headers,
       },
-      credentials: "include",
     });
-
     if (!res.ok) {
-      const error = await res.json().catch(() => ({ error: { message: res.statusText } }));
-      throw new Error(error.error?.message ?? `Request failed with ${res.status}`);
+      const error = await res.json().catch(() => ({}));
+      throw Error(error?.error?.message ?? 'Jobs API returned ' + res.status);
     }
-
-    if (res.status === 204) return {} as T;
     return res.json();
   }
-
-  async submitJob(input: JobSubmitRequest): Promise<JobSubmitResponse> {
-    return this.request<JobSubmitResponse>("/jobs", {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
+  submitJob(input: JobSubmitRequest) {
+    return this.request<JobSubmitResponse>('', { method: 'POST', body: JSON.stringify(input) });
   }
-
-  async listJobs(cursor?: string, limit = 20): Promise<ListJobsResponse> {
-    const params = new URLSearchParams();
-    if (cursor) params.set("cursor", cursor);
-    params.set("limit", String(limit));
-    return this.request<ListJobsResponse>(`/jobs?${params}`);
+  listJobs(cursor?: string) {
+    return this.request<ListJobsResponse>(cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
   }
-
-  async getJob(jobId: string): Promise<JobView> {
-    return this.request<JobView>(`/jobs/${jobId}`);
+  getJob(id: string) {
+    return this.request<JobView>('/' + encodeURIComponent(id));
   }
-
-  async waitForJob(jobId: string, options: { intervalMs?: number; timeoutMs?: number } = {}): Promise<JobView> {
-    const { intervalMs = 2000, timeoutMs = 60000 } = options;
-    const start = Date.now();
-
-    while (Date.now() - start < timeoutMs) {
-      const job = await this.getJob(jobId);
-      if (job.status === "completed" || job.status === "failed" || job.status === "dead_letter") {
-        return job;
-      }
-      await new Promise((r) => setTimeout(r, intervalMs));
-    }
-    throw new Error(`Job ${jobId} did not complete within ${timeoutMs}ms`);
-  }
-
-  async uploadAndProcess(
-    file: File | Blob,
-    handler: JobHandler,
-    params: Record<string, unknown> = {},
-    options: { onProgress?: (progress: number) => void } = {},
-  ): Promise<JobView> {
-    const idempotencyKey = crypto.randomUUID();
-
-    const submitRes = await this.submitJob({
+  async upload(file: File, idempotencyKey = crypto.randomUUID()) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+    const sha256 = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+    const contentType = file.type;
+    if (contentType !== 'image/png' && contentType !== 'image/jpeg' && contentType !== 'image/webp')
+      throw Error('Choose a PNG, JPEG or WebP image');
+    const result = await this.submitJob({
       idempotencyKey,
-      handler,
-      params,
-      input: {
-        key: "", // Will be filled after upload
-        filename: file instanceof File ? file.name : "upload",
-        contentType: file instanceof File ? file.type : "application/octet-stream",
-        size: file.size,
-      },
+      handler: 'thumbnail',
+      input: { filename: file.name, contentType, size: file.size, sha256 },
     });
-
-    if (!submitRes.uploadUrl) {
-      throw new Error("No upload URL returned from server");
+    if (result.uploadUrl && result.uploadFields) {
+      const form = new FormData();
+      for (const [key, value] of Object.entries(result.uploadFields)) form.append(key, value);
+      form.append('file', file);
+      const uploaded = await this.fetchFn(result.uploadUrl, { method: 'POST', body: form });
+      if (!uploaded.ok) throw Error('Upload returned ' + uploaded.status);
+      await this.request('/' + result.jobId + '/dispatch', { method: 'POST', body: '{}' });
     }
-
-    await this.uploadToPresignedUrl(submitRes.uploadUrl, submitRes.uploadFields, file, options.onProgress);
-
-    const job = await this.waitForJob(submitRes.jobId);
-    return job;
+    return result.jobId;
   }
-
-  private async uploadToPresignedUrl(
-    url: string,
-    fields: Record<string, string>,
-    file: File | Blob,
-    onProgress?: (progress: number) => void,
-  ): Promise<void> {
-    const formData = new FormData();
-    for (const [key, value] of Object.entries(fields)) {
-      formData.append(key, value);
-    }
-    formData.append("file", file);
-
-    const res = await this.fetchFn(url, {
-      method: "POST",
-      body: formData,
-    });
-
-    if (!res.ok) {
-      throw new Error(`Upload failed: ${res.statusText}`);
-    }
+  async waitForJob(
+    id: string,
+    {
+      intervalMs = 500,
+      timeoutMs = 120000,
+      onUpdate,
+    }: { intervalMs?: number; timeoutMs?: number; onUpdate?: (job: JobView) => void } = {}
+  ) {
+    const end = Date.now() + timeoutMs;
+    do {
+      const job = await this.getJob(id);
+      onUpdate?.(job);
+      if (['completed', 'failed', 'dead_letter'].includes(job.status)) return job;
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    } while (Date.now() < end);
+    throw Error('Timed out waiting for thumbnail');
+  }
+  async uploadAndProcess(file: File) {
+    return this.waitForJob(await this.upload(file));
   }
 }
-
-export function createClient(baseUrl: string, projectId: string): CloudDeployClient {
-  return new CloudDeployClient({ baseUrl, projectId });
-}
-
-export type {
-  JobHandler,
-  JobSubmitRequest,
-  JobSubmitResponse,
-  JobView,
-  ListJobsResponse,
-  JobInput,
-  JobOutput,
-} from "@cloud-platform/contracts";
+export const createClient = (baseUrl: string, projectId: string) =>
+  new CloudDeployClient({ baseUrl, projectId });

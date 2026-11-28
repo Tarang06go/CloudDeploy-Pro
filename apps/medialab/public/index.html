@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MediaLab · Thumbnail studio</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header><strong>MediaLab</strong><span>CloudDeploy Pro</span></header>
+    <main>
+      <h1>Thumbnail studio</h1>
+      <div class="workspace">
+        <section>
+          <div class="heading">
+            <h2>Source image</h2>
+            <span id="source-size"></span>
+          </div>
+          <div class="preview">
+            <img id="source" src="/sample.png" alt="Source image preview" />
+          </div>
+          <label class="pick"
+            >Choose image<input type="file" id="file" accept="image/jpeg,image/png,image/webp"
+          /></label>
+          <p id="filename">Sample artwork · PNG</p>
+        </section>
+        <section>
+          <div class="heading">
+            <h2>Thumbnail</h2>
+            <span>PNG</span>
+          </div>
+          <div class="preview empty" id="output"><span>Your result will appear here</span></div>
+          <button id="run" disabled>Generate thumbnail</button>
+          <p aria-live="polite" id="status">Connecting to project…</p>
+          <a id="download" hidden target="_blank" rel="noopener">Open full result ↗</a>
+        </section>
+      </div>
+      <section class="history">
+        <div class="heading">
+          <h2>Processing history</h2>
+          <button id="refresh" class="text">Refresh</button>
+        </div>
+        <ul id="jobs"></ul>
+      </section>
+    </main>
+    <script type="module" src="/studio.js"></script>
+  </body>
+</html>

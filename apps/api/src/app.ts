@@ -16,6 +16,8 @@ export interface AppDependencies {
   /** Resolve when every required dependency is reachable; reject otherwise. */
   readinessChecks: Record<string, () => Promise<void>>;
   /** Admin login; omitted or without a password, every request is allowed. */
+  usage?: (id:string)=>Promise<unknown>;
+  jobs?: (guard:RequestHandler)=>express.Router;
   webhook?: express.Router;
   auth?: AuthOptions;
   resolvePort?: (port: number) => Promise<{host:string; port:number} | null>;
@@ -41,6 +43,8 @@ export function createApp({
   routing,
   resolvePort,
   webhook,
+  jobs,
+  usage,
 }: AppDependencies) {
   const app = express();
   app.disable("x-powered-by");
@@ -76,6 +80,13 @@ export function createApp({
   app.use(requestLogger);
   app.use(cors({ origin: allowedOrigins, credentials: true }));
   if (webhook) app.use(webhook);
+  app.use((req,res,next)=>{
+    const origin=req.get("origin");
+    if(origin && !["GET","HEAD","OPTIONS"].includes(req.method) && !allowedOrigins.includes(origin)){
+      res.status(403).json({error:{message:"Untrusted browser origin"}});return;
+    }
+    next();
+  });
   app.use(express.json({ limit: "100kb" }));
   // Asked by the proxy, not the browser: before the login check.
   if (routing) app.use(createRoutes(routing.repository, routing.domain));
@@ -86,8 +97,10 @@ export function createApp({
     if (!target) {res.sendStatus(503);return;}
     res.json(target);
   });
+  if (jobs) app.use("/projects/:id/jobs",jobs(guard));
   app.use(authRouter);
   app.use(guard);
+  if(usage)app.get("/projects/:id/usage",async(req,res)=>{if(!/^[0-9a-f-]{36}$/i.test(req.params.id)){res.sendStatus(400);return;}res.json(await usage(req.params.id));});
 
   app.get("/health/live", (_request, response) => {
     response.json({ status: "ok" });

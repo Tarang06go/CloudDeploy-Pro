@@ -322,83 +322,17 @@ export const JOB_STATUSES = [
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
-export const JOB_HANDLERS = [
-  "image_resize",
-  "image_compress",
-  "thumbnail",
-  "format_convert",
-] as const;
-export type JobHandler = (typeof JOB_HANDLERS)[number];
-
-export interface JobInput {
-  /** S3 key for input object (presigned URL provided at submission). */
-  key: string;
-  /** Original filename. */
-  filename: string;
-  /** Content type. */
-  contentType: string;
-  /** Size in bytes. */
-  size: number;
-}
-
-export interface JobOutput {
-  /** S3 key for output object. */
-  key: string;
-  /** Presigned URL for download (short-lived). */
-  downloadUrl: string;
-  /** Content type. */
-  contentType: string;
-  /** Size in bytes. */
-  size: number;
-  /** Processing metadata (dimensions, format, etc.). */
-  metadata: Record<string, unknown>;
-}
-
-export interface JobPayload {
-  /** Handler to execute. */
-  handler: JobHandler;
-  /** Handler-specific parameters. */
-  params: Record<string, unknown>;
-  /** Input object reference. */
-  input: JobInput;
-}
-
-export interface JobRecord {
-  id: string;
-  projectId: string;
-  idempotencyKey: string;
-  status: JobStatus;
-  payload: JobPayload;
-  output: JobOutput | null;
-  error: string | null;
-  attempts: number;
-  createdAt: Date;
-  updatedAt: Date;
-  startedAt: Date | null;
-  completedAt: Date | null;
-}
-
+export const JOB_HANDLERS = ["thumbnail"] as const;
+export type JobHandler = typeof JOB_HANDLERS[number];
 export const jobSubmitSchema = z.object({
-  idempotencyKey: z.string().uuid("idempotencyKey must be a UUID."),
-  handler: z.enum(JOB_HANDLERS),
-  params: z.record(z.unknown()).default({}),
-  input: z.object({
-    key: z.string().min(1),
-    filename: z.string().min(1),
-    contentType: z.string().min(1),
-    size: z.number().int().positive().max(100 * 1024 * 1024), // 100 MB max
-  }),
-});
-export type JobSubmitRequest = z.input<typeof jobSubmitSchema>;
-export type JobSubmitInput = z.output<typeof jobSubmitSchema>;
-
-export interface JobSubmitResponse {
-  jobId: string;
-  status: JobStatus;
-  uploadUrl: string;
-  uploadFields: Record<string, string>;
-}
-
+  idempotencyKey: z.string().uuid(),
+  handler: z.literal("thumbnail"),
+  input: z.object({filename:z.string().min(1).max(200),contentType:z.enum(["image/jpeg","image/png","image/webp"]),size:z.number().int().positive().max(8*1024*1024),sha256:z.string().regex(/^[a-f0-9]{64}$/)}).strict()
+}).strict();
+export type JobSubmitRequest=z.infer<typeof jobSubmitSchema>;
+export type JobInput=JobSubmitRequest["input"];
+export type JobSubmitInput=JobSubmitRequest;
+export interface JobSubmitResponse {jobId:string;status:JobStatus;uploadUrl?:string;uploadFields?:Record<string,string>}
 // ---------------------------------------------------------------------------
 // API responses
 // ---------------------------------------------------------------------------
@@ -493,20 +427,9 @@ export interface RuntimeLogResponse {
 }
 
 export interface JobView {
-  id: string;
-  projectId: string;
-  status: JobStatus;
-  handler: JobHandler;
-  params: Record<string, unknown>;
-  input: JobInput;
-  output: JobOutput | null;
-  error: string | null;
-  attempts: number;
-  createdAt: string;
-  startedAt: string | null;
-  completedAt: string | null;
+  id:string; projectId:string; status:JobStatus; input:JobInput; createdAt:string; updatedAt:string;
+  attempts:number; downloadUrl:string|null; durationMs?:number; width?:number; height?:number; outputBytes?:number; error?:string;
 }
-
 export interface ListJobsResponse {
   jobs: JobView[];
   nextCursor: string | null;

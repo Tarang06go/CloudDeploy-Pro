@@ -1,0 +1,148 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private thumbnail storage, queue, state and bounded image processing
+Parameters:
+  WorkerImageUri:
+    Type: String
+    AllowedPattern: '.+@sha256:[a-f0-9]{64}'
+  HostRoleArn:
+    Type: String
+    Description: HostRoleArn output from the platform stack
+  MediaLabOrigin:
+    Type: String
+    Default: http://localhost:8001
+Resources:
+  Images:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      LifecycleConfiguration: {Rules: [{Id: expire, Status: Enabled, ExpirationInDays: 7}]}
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [POST, GET, HEAD]
+            AllowedOrigins: [!Ref MediaLabOrigin]
+            AllowedHeaders: ['*']
+            MaxAge: 300
+  SecureTransport:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Images
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt Images.Arn, !Sub '${Images.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false'}}
+  Dead:
+    Type: AWS::SQS::Queue
+    Properties: {VisibilityTimeout: 180, MessageRetentionPeriod: 1209600, SqsManagedSseEnabled: true}
+  Queue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 180
+      SqsManagedSseEnabled: true
+      RedrivePolicy: {deadLetterTargetArn: !GetAtt Dead.Arn, maxReceiveCount: 4}
+  Jobs:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: projectId, AttributeType: S}
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: status, AttributeType: S}
+        - {AttributeName: createdAt, AttributeType: S}
+      KeySchema:
+        - {AttributeName: projectId, KeyType: HASH}
+        - {AttributeName: id, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: byStatus
+          KeySchema: [{AttributeName: status, KeyType: HASH}, {AttributeName: createdAt, KeyType: RANGE}]
+          Projection: {ProjectionType: KEYS_ONLY}
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {AWS: !Ref HostRoleArn}, Action: 'sts:AssumeRole'}]
+      Policies:
+        - PolicyName: project-jobs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: ['dynamodb:GetItem','dynamodb:PutItem','dynamodb:UpdateItem','dynamodb:Query'], Resource: !GetAtt Jobs.Arn}
+              - {Effect: Allow, Action: 'sqs:SendMessage', Resource: !GetAtt Queue.Arn}
+              - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt Images.Arn}
+              - {Effect: Allow, Action: ['s3:GetObject','s3:PutObject'], Resource: !Sub '${Images.Arn}/input/*'}
+              - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub '${Images.Arn}/output/*'}
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 7}
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      Policies:
+        - PolicyName: process-thumbnails
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: ['logs:CreateLogStream','logs:PutLogEvents'], Resource: !GetAtt Logs.Arn}
+              - {Effect: Allow, Action: ['dynamodb:GetItem','dynamodb:UpdateItem'], Resource: !GetAtt Jobs.Arn}
+              - {Effect: Allow, Action: 'dynamodb:Query', Resource: !Sub '${Jobs.Arn}/index/byStatus'}
+              - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt Images.Arn}
+              - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub '${Images.Arn}/input/*'}
+              - {Effect: Allow, Action: 's3:PutObject', Resource: !Sub '${Images.Arn}/output/*'}
+              - {Effect: Allow, Action: 'sqs:SendMessage', Resource: !GetAtt Queue.Arn}
+              - {Effect: Allow, Action: ['sqs:ReceiveMessage','sqs:DeleteMessage','sqs:GetQueueAttributes'], Resource: [!GetAtt Queue.Arn, !GetAtt Dead.Arn]}
+  Worker:
+    Type: AWS::Lambda::Function
+    Properties:
+      PackageType: Image
+      Architectures: [x86_64]
+      Code: {ImageUri: !Ref WorkerImageUri}
+      Role: !GetAtt WorkerRole.Arn
+      MemorySize: 512
+      Timeout: 30
+      ReservedConcurrentExecutions: 5
+      LoggingConfig: {LogGroup: !Ref Logs}
+      Environment:
+        Variables:
+          JOBS_BUCKET: !Ref Images
+          JOBS_TABLE: !Ref Jobs
+          JOBS_QUEUE_URL: !Ref Queue
+          DEAD_QUEUE_ARN: !GetAtt Dead.Arn
+  Deliveries:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      FunctionName: !Ref Worker
+      EventSourceArn: !GetAtt Queue.Arn
+      BatchSize: 2
+      ScalingConfig: {MaximumConcurrency: 2}
+      FunctionResponseTypes: [ReportBatchItemFailures]
+  Exhausted:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      FunctionName: !Ref Worker
+      EventSourceArn: !GetAtt Dead.Arn
+      BatchSize: 2
+      ScalingConfig: {MaximumConcurrency: 2}
+      FunctionResponseTypes: [ReportBatchItemFailures]
+  Sweep:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(1 minute)
+      Targets: [{Id: RecoverUploads, Arn: !GetAtt Worker.Arn, Input: '{"task":"recover"}'}]
+  InvokeSweep:
+    Type: AWS::Lambda::Permission
+    Properties: {Action: 'lambda:InvokeFunction', FunctionName: !Ref Worker, Principal: events.amazonaws.com, SourceArn: !GetAtt Sweep.Arn}
+Outputs:
+  Bucket: {Value: !Ref Images}
+  Table: {Value: !Ref Jobs}
+  QueueUrl: {Value: !Ref Queue}
+  ApiRoleArn: {Value: !GetAtt ApiRole.Arn}

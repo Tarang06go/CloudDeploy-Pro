@@ -8,6 +8,7 @@ import {
   retry,
 } from "@cloud-platform/platform";
 import { dispatchPush } from "./github.js";
+import { projectToken } from "./jobs.js";
 import { hostname } from "node:os";
 import { serveLogs } from "./executor-rpc.js";
 import { loadConfig } from "./config.js";
@@ -38,7 +39,9 @@ const router = new LocalRouter({
   appDomain: config.APP_DOMAIN || undefined,
 });
 
+const signingKey = (await pool.query("SELECT value FROM platform_secrets WHERE name='job-signing'")).rows[0].value;
 const controller = new DeploymentController(repository, builder, runtime, router, logger, {
+  projectEnv: projectId => ({CLOUDDEPLOY_PROJECT_ID:projectId,CLOUDDEPLOY_JOB_TOKEN:projectToken(signingKey,projectId),CLOUDDEPLOY_API:"http://jobs-api:8090"}),
   intervalMs: config.CONTROLLER_INTERVAL_MS,
   buildTimeoutMs: config.BUILD_TIMEOUT_SECONDS * 1000,
   healthTimeoutMs: config.DEPLOY_HEALTH_TIMEOUT_SECONDS * 1000,
