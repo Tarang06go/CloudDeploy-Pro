@@ -77,6 +77,31 @@ try {
   assert.equal(replay.attempts, 1);
   assert.equal(replay.updatedAt, recovered.updatedAt);
   assert.equal((await sdk.listJobs()).jobs.length, 9);
+  const unauthorized = await fetch(base + '/projects/' + project + '/jobs', {
+    headers: { authorization: 'Bearer invalid' },
+  });
+  assert.equal(unauthorized.status, 403);
+  const bad = await sdk.submitJob({
+    ...cmd,
+    idempotencyKey: randomUUID(),
+    input: { ...cmd.input, sha256: '0'.repeat(64) },
+  });
+  const corruptForm = new FormData();
+  for (const [name, value] of Object.entries(bad.uploadFields)) corruptForm.append(name, value);
+  corruptForm.append('file', file);
+  assert.ok((await fetch(bad.uploadUrl, { method: 'POST', body: corruptForm })).ok);
+  await request('/projects/' + project + '/jobs/' + bad.jobId + '/dispatch', 'POST', {});
+  const invalid = await sdk.waitForJob(bad.jobId);
+  assert.equal(invalid.status, 'failed');
+  assert.match(invalid.error, /checksum/i);
+  const exhausted = await sdk.submitJob({ ...cmd, idempotencyKey: randomUUID() });
+  await sqs.send(
+    new SendMessageCommand({
+      QueueUrl: queue + '-dead',
+      MessageBody: JSON.stringify({ projectId: project, id: exhausted.jobId }),
+    })
+  );
+  assert.equal((await sdk.waitForJob(exhausted.jobId)).status, 'dead_letter');
   console.log(
     JSON.stringify(
       {
