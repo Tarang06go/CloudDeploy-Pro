@@ -13,3 +13,17 @@ The intended independent repository is `Tarang06go/clouddeploy-pro`. Verify upst
 ## Short demonstration cost
 
 Keep development on the local stack. For a hosted rehearsal, create the t3.small host and jobs stack just for the session and tear them down afterward. At the listed US East rates, two hours of Linux compute, one public IPv4 and prorated 20 GiB gp3 are about $0.056 before worker invocations, storage, traffic, logs and tax. The t3.micro costs less per hour but has only 1 GiB RAM and has not been validated for the complete build and simultaneous releases. Neither estimate assumes credits. Confirm credit amount, eligible services, expiration and regional pricing before approving a spend limit.
+
+## Two-hour cloud rehearsal
+
+Deploy the budget stack first, once account eligibility and spending approval are recorded. Use the approved gross USD amount and an operator email. The monthly ACTUAL alerts at 50% and 100% include tax and exclude credits and refunds. They cover the entire account and can arrive after usage. Put a two-hour teardown reminder on the operator calendar. Check Billing Credits for service exclusions, remaining balance and expiry, and check the Free Tier account plan before deployment.
+
+Use the existing EC2, encrypted gp3 and on-host PostgreSQL stack in us-east-1 with no custom domain. The private S3 bucket expires images after seven days, DynamoDB expires job items, Lambda and SQS event sources limit concurrency, and worker logs expire after seven days. The shared worker requires enough regional Lambda concurrency for a reservation of five plus AWS's unreserved minimum. Check the actual quota on new accounts before deploying. Use the README recording as the public recruiter demo and a supervised SSM session for live operation. Keep the write-capable dashboard and shared MediaLab project private.
+
+From a shell with the authenticated AWS CLI, set AWS_PROFILE, AWS_REGION and EXPECTED_ACCOUNT. Set PLATFORM_STACK, JOBS_STACK and ECR_STACK if their names differ from the script defaults. Run these only after the appropriate approval.
+
+- Start an existing demo with `bash deploy/aws/demo.sh start`. Wait for platform readiness through the private tunnel.
+- Stop it with `bash deploy/aws/demo.sh stop`. This stops EC2 and disables scheduled upload recovery. Previously queued jobs can still execute. EBS, ECR images, S3 objects, CloudWatch logs and metrics, DynamoDB storage and any allocated Elastic IP can still incur charges. Stopping provides no zero-cost guarantee.
+- For permanent teardown, export anything that must survive and set OIDC_STACK and BUDGET_STACK to any dedicated stacks to remove. Run `bash deploy/aws/demo.sh teardown "delete-$EXPECTED_ACCOUNT-$PLATFORM_STACK"` with PLATFORM_STACK explicitly set. This deletes the database disk, job state, outputs, worker images, dedicated roles and the platform password parameter. It retains the shared account OIDC provider. The jobs template deliberately retains its bucket on stack deletion so the script can empty and delete it after all workers are gone. The script prints its name before deletion. If interrupted, use CloudFormation events and that name to finish remaining steps and confirm the retained bucket is gone. Check Billing again after usage posts.
+
+Cloud results and recruiter links belong in the README after an authenticated rehearsal. The published benchmark evidence currently covers local execution only.

@@ -4,6 +4,7 @@ Resources:
   Repository:
     Type: AWS::ECR::Repository
     Properties:
+      EmptyOnDelete: true
       ImageTagMutability: IMMUTABLE
       ImageScanningConfiguration: {ScanOnPush: true}
       EncryptionConfiguration: {EncryptionType: AES256}
