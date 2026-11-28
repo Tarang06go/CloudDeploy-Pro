@@ -27,3 +27,7 @@ From a shell with the authenticated AWS CLI, set AWS_PROFILE, AWS_REGION and EXP
 - For permanent teardown, export anything that must survive and set OIDC_STACK and BUDGET_STACK to any dedicated stacks to remove. Run `bash deploy/aws/demo.sh teardown "delete-$EXPECTED_ACCOUNT-$PLATFORM_STACK"` with PLATFORM_STACK explicitly set. This deletes the database disk, job state, outputs, worker images, dedicated roles and the platform password parameter. It retains the shared account OIDC provider. The jobs template deliberately retains its bucket on stack deletion so the script can empty and delete it after all workers are gone. The script prints its name before deletion. If interrupted, use CloudFormation events and that name to finish remaining steps and confirm the retained bucket is gone. Check Billing again after usage posts.
 
 Cloud results and recruiter links belong in the README after an authenticated rehearsal. The published benchmark evidence currently covers local execution only.
+
+## AWS preflight, 28 November 2026
+
+STS authenticated successfully in us-east-1. The Free Tier API returned FREE / NOT_STARTED. EC2, S3, SQS, DynamoDB, CloudFormation, Systems Manager and CloudWatch Logs returned subscription or opt-in errors. Organization policy explicitly denied the Lambda account-settings and ECR repository reads. Recheck after activation. A successful identity check or positive credit balance alone does not establish service access. No resources were provisioned and no cloud benchmark was recorded.
