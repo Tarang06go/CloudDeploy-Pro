@@ -1,0 +1,35 @@
+{
+  "name": "@cloud-platform/api",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "test": "vitest run",
+    "test:ci": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@cloud-platform/contracts": "workspace:*",
+    "@cloud-platform/drivers": "workspace:*",
+    "@cloud-platform/platform": "workspace:*",
+    "express": "^4.19.0",
+    "cookie-parser": "^1.4.6",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^8.0.0",
+    "crypto": "^1.0.1"
+  },
+  "devDependencies": {
+    "@cloud-platform/tsconfig": "workspace:*",
+    "@types/cookie-parser": "^1.4.7",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0",
+    "@vitest/coverage-v8": "^2.0.0"
+  }
+}

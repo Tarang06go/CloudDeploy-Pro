@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  GitHub Actions OIDC role for deploying CloudDeploy Pro. This role can only
+  send SSM commands to instances of the clouddeploy-pro stack.
+
+Parameters:
+  GitHubOrg:
+    Type: String
+    Description: GitHub organization or user (e.g., baltej223)
+  GitHubRepo:
+    Type: String
+    Description: GitHub repository name (e.g., clouddeploy-pro)
+  StackName:
+    Type: String
+    Default: clouddeploy-pro
+    Description: Name of the platform CloudFormation stack
+
+Resources:
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrg}/${GitHubRepo}:*
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+      ManagedPolicyArns: []
+      Policies:
+        - PolicyName: deploy-platform
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:SendCommand
+                  - ssm:GetCommandInvocation
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/aws:cloudformation:stack-name: !Ref StackName
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                Resource: "*"
+
+Outputs:
+  DeployRoleArn:
+    Description: ARN of the role for GitHub Actions to assume
+    Value: !GetAtt GitHubDeployRole.Arn

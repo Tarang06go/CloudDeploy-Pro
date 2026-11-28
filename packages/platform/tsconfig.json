@@ -1,0 +1,10 @@
+{
+  "extends": "@cloud-platform/tsconfig",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "composite": true
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist", "**/*.test.ts", "migrations/**"]
+}
