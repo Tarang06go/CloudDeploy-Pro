@@ -15,6 +15,7 @@ import { StatusPill } from "./status-pill";
 const FAST_POLL_MS = 2_000;
 const SLOW_POLL_MS = 10_000;
 
+/** Parse "KEY=value" lines; blank lines and # comments are ignored. */
 function parseEnv(text: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const raw of text.split("\n")) {
@@ -99,7 +100,7 @@ export default function Dashboard() {
   return (
     <main className="shell">
       <section className="hero">
-        <p className="eyebrow">CloudDeploy Pro</p>
+        <p className="eyebrow">Cloud Deploy</p>
         <h1>Paste a repo, get a URL.</h1>
         <p className="intro">
           Point the platform at a public GitHub repository. It uses the compose file or finds the
@@ -176,7 +177,7 @@ export default function Dashboard() {
                   onChange={(event) => setName(event.target.value.toLowerCase())}
                   placeholder={suggestedName || "my-app"}
                   required={mode === "image"}
-                  pattern="[a-z][a-z0-9\\-]{1,28}[a-z0-9]"
+                  pattern="[a-z][a-z0-9\-]{1,28}[a-z0-9]"
                   title="3-30 characters: lowercase letters, digits and hyphens, starting with a letter"
                 />
               </label>

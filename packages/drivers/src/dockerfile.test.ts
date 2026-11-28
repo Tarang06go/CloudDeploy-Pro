@@ -1,82 +1,105 @@
-import { describe, it, expect } from "vitest";
-import { parseExposedPort, chooseDockerfile } from "./dockerfile.js";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { chooseDockerfile, findDockerfiles, parseExposedPort } from "./dockerfile.js";
 import { DeployError } from "./types.js";
 
-describe("parseExposedPort", () => {
-  it("extracts first EXPOSE port", () => {
-    const dockerfile = `
-FROM node:20
-EXPOSE 3000
-CMD ["node", "server.js"]
-`;
-    expect(parseExposedPort(dockerfile)).toBe(3000);
-  });
+const roots: string[] = [];
+after(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
 
-  it("returns last EXPOSE port if multiple", () => {
-    const dockerfile = `
-FROM node:20
-EXPOSE 3000
-EXPOSE 8080
-CMD ["node", "server.js"]
-`;
-    expect(parseExposedPort(dockerfile)).toBe(8080);
-  });
+async function repo(files: string[]): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "dockerfile-test-"));
+  roots.push(root);
+  for (const file of files) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), "FROM scratch\n");
+  }
+  return root;
+}
 
-  it("ignores commented EXPOSE", () => {
-    const dockerfile = `
-FROM node:20
-# EXPOSE 3000
-EXPOSE 8080
-`;
-    expect(parseExposedPort(dockerfile)).toBe(8080);
-  });
+const URL = "https://github.com/acme/app";
 
-  it("returns null if no EXPOSE", () => {
-    const dockerfile = `
-FROM node:20
-CMD ["node", "server.js"]
-`;
-    expect(parseExposedPort(dockerfile)).toBeNull();
-  });
-
-  it("handles case insensitive EXPOSE", () => {
-    const dockerfile = `
-FROM node:20
-expose 3000
-`;
-    expect(parseExposedPort(dockerfile)).toBe(3000);
-  });
-
-  it("handles EXPOSE with multiple ports", () => {
-    const dockerfile = `
-FROM node:20
-EXPOSE 3000 8080
-`;
-    expect(parseExposedPort(dockerfile)).toBe(8080); // last one wins
-  });
+test("a root Dockerfile is found and chosen", async () => {
+  const root = await repo(["Dockerfile", "README.md", "services/api/Dockerfile"]);
+  const found = await findDockerfiles(root);
+  assert.deepEqual(found, ["Dockerfile", "services/api/Dockerfile"]);
+  assert.equal(chooseDockerfile(found, URL), "Dockerfile");
 });
 
-describe("chooseDockerfile", () => {
-  it("returns single candidate", () => {
-    expect(chooseDockerfile(["Dockerfile"], "https://github.com/o/r")).toBe("Dockerfile");
-    expect(chooseDockerfile(["docker/Dockerfile"], "https://github.com/o/r")).toBe("docker/Dockerfile");
-  });
+test("a single Dockerfile in a subfolder is chosen without being named", async () => {
+  const root = await repo(["backend/Dockerfile", "backend/main.py"]);
+  assert.equal(chooseDockerfile(await findDockerfiles(root), URL), "backend/Dockerfile");
+});
 
-  it("prefers root Dockerfile", () => {
-    expect(chooseDockerfile(["Dockerfile", "docker/Dockerfile"], "https://github.com/o/r")).toBe("Dockerfile");
-  });
+test("Containerfile counts as a Dockerfile", async () => {
+  const root = await repo(["Containerfile"]);
+  assert.equal(chooseDockerfile(await findDockerfiles(root), URL), "Containerfile");
+});
 
-  it("prefers shallowest depth", () => {
-    expect(chooseDockerfile(["a/Dockerfile", "b/c/Dockerfile"], "https://github.com/o/r")).toBe("a/Dockerfile");
-  });
+test("dependency, test and hidden folders are skipped", async () => {
+  const root = await repo([
+    "app/Dockerfile",
+    "node_modules/some-lib/Dockerfile",
+    "tests/fixtures/Dockerfile",
+    ".devcontainer/Dockerfile",
+    "vendor/x/Dockerfile",
+  ]);
+  assert.deepEqual(await findDockerfiles(root), ["app/Dockerfile"]);
+});
 
-  it("throws on multiple at same depth", () => {
-    expect(() => chooseDockerfile(["a/Dockerfile", "b/Dockerfile"], "https://github.com/o/r")).toThrow(
-      "Multiple Dockerfiles found at the same depth",
-    );
-  });
+test("the search stops three folders deep", async () => {
+  const root = await repo(["a/b/c/Dockerfile", "a/b/c/d/Dockerfile"]);
+  assert.deepEqual(await findDockerfiles(root), ["a/b/c/Dockerfile"]);
+});
 
-  it("throws on no candidates", () => {
-    expect(() => chooseDockerfile([], "https://github.com/o/r")).toThrow("No Dockerfile found");
-  });
+test("symbolic links are not followed", async () => {
+  const root = await repo(["real/Dockerfile"]);
+  await symlink(join(root, "real"), join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
+  assert.deepEqual(await findDockerfiles(root), ["real/Dockerfile"]);
+});
+
+test("several Dockerfiles without a root one fail and list the candidates", async () => {
+  const root = await repo(["web/Dockerfile", "api/Dockerfile"]);
+  assert.throws(
+    () => chooseDockerfile(["api/Dockerfile", "web/Dockerfile"], URL),
+    (error: unknown) =>
+      error instanceof DeployError &&
+      /api\/Dockerfile, web\/Dockerfile/.test(error.reason) &&
+      /Dockerfile path setting/.test(error.reason),
+  );
+  assert.equal((await findDockerfiles(root)).length, 2);
+});
+
+test("a repository without a Dockerfile fails clearly", () => {
+  assert.throws(
+    () => chooseDockerfile([], URL),
+    (error: unknown) => error instanceof DeployError && /No Dockerfile found/.test(error.reason),
+  );
+});
+
+test("EXPOSE is read from the final stage", () => {
+  assert.equal(parseExposedPort("FROM node:22\nEXPOSE 3000\nCMD node server.js"), 3000);
+  assert.equal(parseExposedPort("FROM nginx\nEXPOSE 80/tcp 443"), 80);
+  assert.equal(
+    parseExposedPort(
+      "FROM node AS build\nEXPOSE 9999\nRUN npm ci\n\nFROM nginx:alpine\nEXPOSE 8080",
+    ),
+    8080,
+  );
+  assert.equal(parseExposedPort("FROM node AS build\nEXPOSE 9999\nFROM nginx:alpine\n"), null);
+  assert.equal(parseExposedPort("FROM python:3.12\nCMD python app.py"), null);
+});
+
+test("EXPOSE variables resolve from ARG and ENV defaults", () => {
+  assert.equal(parseExposedPort("FROM node\nENV PORT=5000\nEXPOSE $PORT"), 5000);
+  assert.equal(parseExposedPort("FROM node\nARG APP_PORT=7000\nEXPOSE ${APP_PORT}"), 7000);
+  assert.equal(parseExposedPort("FROM node\nENV PORT 4000\nEXPOSE ${PORT}"), 4000);
+  assert.equal(parseExposedPort("FROM node\nEXPOSE ${UNSET:-8000}"), 8000);
+  assert.equal(parseExposedPort("FROM node\nEXPOSE $UNSET"), null);
+});
+
+test("comments, lower case and line continuations are handled", () => {
+  assert.equal(parseExposedPort("# EXPOSE 1\nfrom node\nexpose \\\n  5173"), 5173);
 });

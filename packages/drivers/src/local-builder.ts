@@ -30,10 +30,14 @@ import {
 } from "./types.js";
 
 export interface LocalBuilderOptions {
+  /** Docker or Podman API socket that runs the build. */
   socketPath: string;
+  /** Directory for temporary clones; each build gets its own folder, removed afterwards. */
   workDir: string;
   cloneTimeoutMs?: number;
+  /** Largest build context the platform sends to the engine. */
   maxContextBytes?: number;
+  /** Most services a compose file may start. */
   maxComposeServices?: number;
 }
 
@@ -49,6 +53,7 @@ function shorten(message: string, max = 300): string {
   return oneLine.length > max ? `${oneLine.slice(0, max - 1)}…` : oneLine;
 }
 
+/** Run a command, streaming its output to `onOutput`. Resolves with stdout. */
 function run(
   command: string,
   args: string[],
@@ -68,6 +73,7 @@ function run(
       env: {
         PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
         HOME: process.env.HOME ?? "/tmp",
+        // Never prompt for credentials: private repositories must fail, not hang.
         GIT_TERMINAL_PROMPT: "0",
         GIT_ASKPASS: "/bin/false",
         ...options.env,
@@ -97,11 +103,16 @@ function run(
   });
 }
 
+/**
+ * Builds repositories on the local Docker or Podman engine:
+ * shallow clone → find the Dockerfile → read EXPOSE → send the context to the
+ * engine's build API → tag the image for the deployment.
+ */
 export class LocalBuilder implements Builder {
   private readonly engine: DockerEngine;
 
   constructor(private readonly options: LocalBuilderOptions) {
-    this.engine = new DockerEngine({ socketPath: options.socketPath });
+    this.engine = new DockerEngine(options.socketPath);
   }
 
   async build(request: BuildRequest): Promise<BuildResult> {
@@ -111,6 +122,7 @@ export class LocalBuilder implements Builder {
     const source = join(workDir, "src");
 
     try {
+      // 1. Clone.
       onLog(`==> Cloning ${repoUrl}${branch ? ` (branch ${branch})` : ""}\n`);
       try {
         await run(
@@ -150,11 +162,13 @@ export class LocalBuilder implements Builder {
       ).trim();
       onLog(`==> Commit ${commitSha}\n`);
 
+      // 2. A compose file at the root wins, unless the user chose a Dockerfile.
       if (!request.dockerfilePath) {
         const composeFile = await this.findComposeFile(source);
         if (composeFile) return await this.buildCompose(request, source, composeFile, commitSha);
       }
 
+      // 3. Find the Dockerfile.
       const dockerfilePath = request.dockerfilePath
         ? await this.checkDockerfile(source, request.dockerfilePath)
         : chooseDockerfile(await findDockerfiles(source), repoUrl);
@@ -165,6 +179,7 @@ export class LocalBuilder implements Builder {
         `==> Using ${dockerfilePath}${request.dockerfilePath ? "" : " (found automatically)"}, build context ${contextPath === "." ? "the repository root" : contextPath}\n`,
       );
 
+      // 4. Read the port.
       const exposedPort = parseExposedPort(await readFile(join(source, dockerfilePath), "utf8"));
       onLog(
         exposedPort
@@ -172,6 +187,7 @@ export class LocalBuilder implements Builder {
           : "==> Dockerfile has no EXPOSE instruction\n",
       );
 
+      // 5. Build.
       const image = `localhost/${appName(request.projectId)}:${request.deploymentId.slice(0, 12)}`;
       onLog(`==> Building image ${image}\n`);
       await this.buildContext(contextDir, dockerfileName, image, signal, onLog);
@@ -183,6 +199,7 @@ export class LocalBuilder implements Builder {
     }
   }
 
+  /** The first compose file at the repository root that is a regular file. */
   private async findComposeFile(source: string): Promise<string | null> {
     for (const name of COMPOSE_FILE_NAMES) {
       try {
@@ -194,6 +211,7 @@ export class LocalBuilder implements Builder {
     return null;
   }
 
+  /** Read a repository file without following links out of the repository. */
   private readRepoFile(source: string, path: string): string | null {
     try {
       const root = realpathSync(source);
@@ -207,6 +225,7 @@ export class LocalBuilder implements Builder {
     }
   }
 
+  /** Build every service of a compose file that has a build section. */
   private async buildCompose(
     request: BuildRequest,
     source: string,
@@ -272,6 +291,10 @@ export class LocalBuilder implements Builder {
     };
   }
 
+  /**
+   * Bake folders a service mounts from the repository into its image: build
+   * `FROM base` + `COPY` on top, tagged `tag`.
+   */
   private async addCopies(
     source: string,
     base: string,
@@ -287,6 +310,7 @@ export class LocalBuilder implements Builder {
         const from = await this.checkRepoPath(source, copy.source);
         await cp(from, join(contextDir, `c${index}`), {
           recursive: true,
+          // Links are copied as links, never followed out of the repository.
           verbatimSymlinks: true,
           filter: (path) => !path.split(sep).includes(".git"),
         });
@@ -300,6 +324,7 @@ export class LocalBuilder implements Builder {
     }
   }
 
+  /** A file or folder inside the repository, links resolved. */
   private async checkRepoPath(source: string, path: string): Promise<string> {
     try {
       const [real, root] = await Promise.all([
@@ -314,6 +339,7 @@ export class LocalBuilder implements Builder {
     }
   }
 
+  /** A build context must be a folder inside the repository. */
   private async checkContext(source: string, path: string): Promise<string> {
     const absolute = join(source, ...path.split("/"));
     try {
@@ -327,6 +353,7 @@ export class LocalBuilder implements Builder {
     }
   }
 
+  /** A user-chosen Dockerfile must exist and stay inside the repository. */
   private async checkDockerfile(source: string, path: string): Promise<string> {
     const normalized = posix.normalize(path).replace(/^\.\//, "");
     const absolute = join(source, ...normalized.split("/"));
@@ -341,6 +368,12 @@ export class LocalBuilder implements Builder {
     return normalized;
   }
 
+  /**
+   * Build with BuildKit (`docker buildx build`), like `docker build` does
+   * today: .dockerignore, `FROM --platform=$BUILDPLATFORM`, `RUN --mount` and
+   * other modern Dockerfile features work. The engine's own /build endpoint
+   * uses the legacy builder, which supports none of them.
+   */
   private async buildContext(
     contextDir: string,
     dockerfile: string,
@@ -349,6 +382,8 @@ export class LocalBuilder implements Builder {
     onLog: (text: string) => void,
     options: BuildOptions = {},
   ): Promise<void> {
+    // Refuse huge contexts before sending them (.git excluded; .dockerignore
+    // is applied by BuildKit, so this count is an upper bound).
     const limit = this.options.maxContextBytes ?? DEFAULT_MAX_CONTEXT_BYTES;
     const size = Number(
       (await run("du", ["-sb", "--exclude=.git", contextDir], { signal, timeoutMs: 60_000 })).split(
@@ -381,7 +416,7 @@ export class LocalBuilder implements Builder {
     try {
       await run("docker", args, {
         signal,
-        timeoutMs: 24 * 60 * 60_000,
+        timeoutMs: 24 * 60 * 60_000, // the build timeout comes from `signal`
         env: { DOCKER_HOST: `unix://${this.options.socketPath}`, DOCKER_CLI_HINTS: "false" },
         onOutput: (text) => {
           output = (output + text).slice(-8_192);
@@ -390,6 +425,7 @@ export class LocalBuilder implements Builder {
       });
     } catch (error) {
       if (signal.aborted) throw error;
+      // BuildKit ends a failed build with "ERROR: failed to build: …".
       const reason =
         output
           .split("\n")

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type pg from "pg";
 import {
   canTransition,
   type ComposePlan,
@@ -8,18 +7,21 @@ import {
   type ProjectSource,
   type StopReason,
 } from "@cloud-platform/contracts";
+import type pg from "pg";
 import type { DatabasePool } from "./database.js";
 
 export interface ProjectRecord {
   id: string;
   name: string;
   source: ProjectSource;
+  /** Given by the user; null means "detect from the Dockerfile". */
   containerPort: number | null;
   healthCheckPath: string;
   env: Record<string, string>;
   assignedPort: number;
   desiredState: DesiredState;
   stopReason: StopReason | null;
+  /** Last network activity of the app, or when it was last started. */
   lastActiveAt: Date;
   deletedAt: Date | null;
   createdAt: Date;
@@ -35,12 +37,15 @@ export interface DeploymentRecord {
   dockerfilePath: string | null;
   contextPath: string | null;
   containerPort: number | null;
+  /** Compose apps: the services this deployment runs. */
   compose: ComposePlan | null;
+  /** The earlier deployment whose image this one reuses (a rollback). */
   rollbackOf: string | null;
   failureReason: string | null;
   createdAt: Date;
   updatedAt: Date;
   startedAt: Date | null;
+  /** When the deployment entered "deploying" (after any build). */
   deployStartedAt: Date | null;
   finishedAt: Date | null;
 }
@@ -48,6 +53,7 @@ export interface DeploymentRecord {
 export interface ProjectWithLatest {
   project: ProjectRecord;
   latest: DeploymentRecord | null;
+  /** The deployment currently serving the project's URL, if any. */
   live: DeploymentRecord | null;
 }
 
@@ -60,6 +66,7 @@ export interface NewProject {
 }
 
 export interface ProjectLimits {
+  /** Inclusive range of ports handed out to projects. */
   portRange: { min: number; max: number };
   maxProjects: number;
 }
@@ -102,6 +109,7 @@ export interface TransitionFields {
   compose?: ComposePlan;
 }
 
+/** Changes to a project's settings; null resets a repository setting to automatic. */
 export interface ProjectUpdate {
   containerPort?: number | null;
   healthCheckPath?: string;
@@ -111,32 +119,86 @@ export interface ProjectUpdate {
   composeService?: string | null;
 }
 
+/** Work the deployment controller has to do. */
 export interface ControllerWork {
+  /** Deployments in progress (pending, building, deploying) of projects not being deleted. */
   deployments: Array<{ project: ProjectRecord; deployment: DeploymentRecord }>;
+  /**
+   * Projects with a live deployment and nothing in progress: their containers
+   * must match the desired state (running or stopped).
+   */
   settled: Array<{ project: ProjectRecord; live: DeploymentRecord }>;
+  /** Projects marked for deletion whose app still has to be removed. */
   deletions: ProjectRecord[];
 }
 
 export interface ProjectRepository {
   ping(): Promise<void>;
-  create(input: NewProject, limits: ProjectLimits): Promise<{ project: ProjectRecord; deployment: DeploymentRecord }>;
+  /** Create a project and its first deployment, assigning a free port. */
+  create(
+    input: NewProject,
+    limits: ProjectLimits,
+  ): Promise<{ project: ProjectRecord; deployment: DeploymentRecord }>;
+  /** All projects, including those being deleted, newest first. */
   list(): Promise<ProjectWithLatest[]>;
   get(id: string): Promise<ProjectWithLatest | null>;
+  /** Mark a project for deletion. Returns false if it does not exist. */
   markDeleted(id: string): Promise<boolean>;
+  /** Change settings of a project that is not being deleted. Returns null if there is none. */
   update(id: string, changes: ProjectUpdate): Promise<ProjectRecord | null>;
-  setDesiredState(id: string, state: DesiredState, reason: StopReason | null): Promise<ProjectRecord | null>;
+  /**
+   * Start or stop a project. Starting clears the stop reason and counts as
+   * activity. Returns null if the project does not exist or is being deleted.
+   */
+  setDesiredState(
+    id: string,
+    state: DesiredState,
+    reason: StopReason | null,
+  ): Promise<ProjectRecord | null>;
+  /** Record that the app had network traffic at `at`. */
   markActive(id: string, at: Date): Promise<void>;
-  createDeployment(projectId: string, rollbackOf?: DeploymentRecord): Promise<DeploymentRecord | null>;
+  /**
+   * Start a new deployment of an existing project: a redeploy, or a rollback
+   * that reuses `rollbackOf`'s image. The project is set to running. Returns
+   * null if the project does not exist or is being deleted; throws
+   * DeploymentInProgressError if one is already running.
+   */
+  createDeployment(
+    projectId: string,
+    rollbackOf?: DeploymentRecord,
+  ): Promise<DeploymentRecord | null>;
+  /** A project's deployments, newest first. */
   listDeployments(projectId: string, limit?: number): Promise<DeploymentRecord[]>;
   getDeployment(id: string): Promise<DeploymentRecord | null>;
   getBuildLog(id: string): Promise<string | null>;
+  /** Replace the stored build log (the controller writes it as the build runs). */
   setBuildLog(id: string, log: string): Promise<void>;
   findWork(): Promise<ControllerWork>;
-  transition(id: string, from: DeploymentStatus, to: DeploymentStatus, fields?: TransitionFields): Promise<DeploymentRecord | null>;
+  /**
+   * Move a deployment from `from` to `to`, only if it is still in `from`.
+   * Going live supersedes the project's previous live deployment.
+   * Returns the updated deployment, or null if it was no longer in `from`.
+   */
+  transition(
+    id: string,
+    from: DeploymentStatus,
+    to: DeploymentStatus,
+    fields?: TransitionFields,
+  ): Promise<DeploymentRecord | null>;
+  /** Delete the project row and its deployments (after its app is removed). */
   remove(id: string): Promise<void>;
+  /**
+   * Try to become the one controller allowed to act (a PostgreSQL advisory
+   * lock held for as long as this process keeps its connection). True while
+   * this instance holds it; safe to call every tick.
+   */
   tryLockController(): Promise<boolean>;
   unlockController(): Promise<void>;
 }
+
+// ---------------------------------------------------------------------------
+// PostgreSQL implementation
+// ---------------------------------------------------------------------------
 
 interface ProjectRow {
   id: string;
@@ -159,6 +221,7 @@ interface ProjectRow {
   updated_at: Date;
 }
 
+/** Deployment columns as returned directly, or as JSON (timestamps as strings). */
 interface DeploymentRow {
   id: string;
   project_id: string;
@@ -235,10 +298,12 @@ const PROJECT_COLUMNS = `p.id, p.name, p.source_type, p.image, p.repo_url, p.bra
   p.last_active_at, p.deleted_at,
   p.created_at, p.updated_at`;
 
+/** Everything except the (large) build log. */
 const DEPLOYMENT_COLUMNS = `d.id, d.project_id, d.status, d.image_ref, d.commit_sha, d.dockerfile_path,
   d.context_path, d.container_port, d.compose, d.rollback_of, d.failure_reason, d.created_at, d.updated_at, d.started_at,
   d.deploy_started_at, d.finished_at`;
 
+/** A project with its latest and live deployments as JSON columns. */
 const PROJECT_WITH_DEPLOYMENTS = `SELECT ${PROJECT_COLUMNS},
     (SELECT row_to_json(x) FROM (
        SELECT ${DEPLOYMENT_COLUMNS} FROM deployments d
@@ -261,9 +326,12 @@ function toProjectWithLatest(row: ProjectWithDeploymentsRow): ProjectWithLatest 
   };
 }
 
+/** Serialises project creation so the project limit and port choice cannot race. */
 const CREATE_LOCK_ID = 7_241_999;
+/** Held by the one API instance that runs the deployment controller. */
 const CONTROLLER_LOCK_ID = 7_242_000;
 
+/** Build logs keep their last 256 KB. */
 export const BUILD_LOG_MAX_CHARS = 256 * 1024;
 
 const isUniqueViolation = (error: unknown, constraint: string) =>
@@ -271,6 +339,7 @@ const isUniqueViolation = (error: unknown, constraint: string) =>
   (error as { constraint?: string }).constraint === constraint;
 
 export class PostgresProjectRepository implements ProjectRepository {
+  /** Connection that holds the controller lock (advisory locks belong to a session). */
   private lockClient: pg.PoolClient | null = null;
 
   constructor(private readonly pool: DatabasePool) {}
@@ -437,6 +506,7 @@ export class PostgresProjectRepository implements ProjectRepository {
           ],
         );
         if (!rows[0]) return null;
+        // Deploying a project means it should run.
         await client.query(
           `UPDATE projects SET desired_state = 'running', stop_reason = NULL,
               last_active_at = now(), updated_at = now()
@@ -572,6 +642,7 @@ export class PostgresProjectRepository implements ProjectRepository {
             fields.compose ? JSON.stringify(fields.compose) : null,
           ],
         );
+        // Roll back the supersede above if this deployment had already moved on.
         if (!rows[0]) throw notInState;
         return toDeployment(rows[0]);
       });
@@ -591,6 +662,7 @@ export class PostgresProjectRepository implements ProjectRepository {
         await this.lockClient.query("SELECT 1");
         return true;
       } catch {
+        // The connection (and with it the lock) is gone; try to get it again.
         this.lockClient.release(true);
         this.lockClient = null;
       }
@@ -605,6 +677,7 @@ export class PostgresProjectRepository implements ProjectRepository {
         client.release();
         return false;
       }
+      // Errors on a checked-out client would otherwise crash the process.
       client.on("error", () => {});
       this.lockClient = client;
       return true;

@@ -46,3 +46,4 @@ temp
 # Database
 *.sqlite
 *.db
+cloud_native_deployment_audit/

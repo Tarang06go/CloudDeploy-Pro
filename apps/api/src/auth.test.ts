@@ -1,164 +1,67 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createSession, getSession, deleteSession, requireAuth, loginHandler, logoutHandler, sessionHandler } from "./auth.js";
-import { config, ADMIN_PASSWORD, SESSION_SECRET, SECURE_COOKIES } from "./config.js";
-import { resetConfig } from "@cloud-platform/platform";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { after, before, test } from "node:test";
+import { FakeRouter, FakeRuntime } from "@cloud-platform/drivers/testing";
+import { createLogger } from "@cloud-platform/platform";
+import { InMemoryProjectRepository } from "@cloud-platform/platform/testing";
+import { createApp } from "./app.js";
+import { ProjectsService } from "./projects-service.js";
 
-const originalEnv = { ...process.env };
+const logger = createLogger("auth-test", "silent");
+let baseUrl = "";
+let close: () => void;
 
-describe("auth", () => {
-  beforeEach(() => {
-    resetConfig();
-    process.env.ADMIN_PASSWORD = "test-password";
-    process.env.SESSION_SECRET = "test-secret";
-    process.env.SECURE_COOKIES = "false";
+before(async () => {
+  const app = createApp({
+    projects: new ProjectsService(
+      new InMemoryProjectRepository(),
+      new FakeRouter(),
+      new FakeRuntime(),
+      { portRange: { min: 8001, max: 8010 }, maxProjects: 10 },
+      logger,
+    ),
+    logger,
+    allowedOrigins: [],
+    readinessChecks: {},
+    auth: { password: "correct horse", secureCookie: true, maxFailures: 3 },
+  });
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  close = () => server.close();
+});
+after(() => close());
+
+const login = (password: string) =>
+  fetch(`${baseUrl}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ password }),
   });
 
-  afterEach(() => {
-    process.env = { ...originalEnv };
-    resetConfig();
-  });
+test("requests need a session; health checks do not", async () => {
+  assert.equal((await fetch(`${baseUrl}/projects`)).status, 401);
+  assert.equal((await fetch(`${baseUrl}/health/live`)).status, 200);
+  const session = await (await fetch(`${baseUrl}/auth/session`)).json();
+  assert.deepEqual(session, { required: true, signedIn: false });
+});
 
-  describe("session management", () => {
-    it("creates and retrieves sessions", () => {
-      const sessionId = createSession("user-1");
-      expect(sessionId).toBeDefined();
+test("the right password gives a secure session cookie", async () => {
+  const response = await login("correct horse");
+  assert.equal(response.status, 200);
+  const cookie = response.headers.get("set-cookie")!;
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /Secure/);
+  assert.match(cookie, /SameSite=Strict/);
+  const value = cookie.split(";")[0]!;
+  assert.equal((await fetch(`${baseUrl}/projects`, { headers: { cookie: value } })).status, 200);
 
-      const session = getSession(sessionId);
-      expect(session).toEqual({ userId: "user-1", createdAt: expect.any(Number) });
-    });
+  // A tampered cookie is refused.
+  const forged = value.replace(/\.(.)/, (_match, c: string) => `.${c === "A" ? "B" : "A"}`);
+  assert.equal((await fetch(`${baseUrl}/projects`, { headers: { cookie: forged } })).status, 401);
+});
 
-    it("deletes sessions", () => {
-      const sessionId = createSession("user-1");
-      deleteSession(sessionId);
-      expect(getSession(sessionId)).toBeUndefined();
-    });
-
-    it("returns undefined for non-existent session", () => {
-      expect(getSession("non-existent")).toBeUndefined();
-    });
-  });
-
-  describe("requireAuth middleware", () => {
-    it("allows request when auth disabled", () => {
-      process.env.ADMIN_PASSWORD = "";
-      resetConfig();
-
-      const req = { cookies: {} } as any;
-      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
-      const next = vi.fn();
-
-      requireAuth(req, res, next);
-
-      expect(next).toHaveBeenCalled();
-      expect(req.user).toEqual({ id: "local-dev" });
-    });
-
-    it("rejects request without session cookie", () => {
-      const req = { cookies: {} } as any;
-      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
-      const next = vi.fn();
-
-      requireAuth(req, res, next);
-
-      expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: { code: "UNAUTHORIZED", message: "Authentication required" } });
-      expect(next).not.toHaveBeenCalled();
-    });
-
-    it("rejects invalid session", () => {
-      const req = { cookies: { cp_session: "invalid-session" } } as any;
-      const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), clearCookie: vi.fn() } as any;
-      const next = vi.fn();
-
-      requireAuth(req, res, next);
-
-      expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.clearCookie).toHaveBeenCalledWith("cp_session");
-    });
-
-    it("accepts valid session", () => {
-      const sessionId = createSession("user-1");
-      const req = { cookies: { cp_session: sessionId } } as any;
-      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
-      const next = vi.fn();
-
-      requireAuth(req, res, next);
-
-      expect(next).toHaveBeenCalled();
-      expect(req.user).toEqual({ id: "user-1" });
-    });
-  });
-
-  describe("loginHandler", () => {
-    it("rejects when login not configured", () => {
-      process.env.ADMIN_PASSWORD = "";
-      resetConfig();
-
-      const req = { body: { password: "test" }, ip: "127.0.0.1" } as any;
-      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
-
-      loginHandler(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(400);
-    });
-
-    it("rejects wrong password", () => {
-      const req = { body: { password: "wrong" }, ip: "127.0.0.1" } as any;
-      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
-
-      loginHandler(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(401);
-    });
-
-    it("creates session on correct password", () => {
-      const req = { body: { password: "test-password" }, ip: "127.0.0.1" } as any;
-      const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), cookie: vi.fn().mockReturnThis() } as any;
-
-      loginHandler(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(200);
-      expect(res.json).toHaveBeenCalledWith({ success: true });
-      expect(res.cookie).toHaveBeenCalledWith("cp_session", expect.any(String), expect.objectContaining({
-        httpOnly: true,
-        secure: false,
-        sameSite: "lax",
-      }));
-    });
-  });
-
-  describe("logoutHandler", () => {
-    it("clears session and cookie", () => {
-      const sessionId = createSession("user-1");
-      const req = { cookies: { cp_session: sessionId } } as any;
-      const res = { clearCookie: vi.fn().mockReturnThis(), json: vi.fn() } as any;
-
-      logoutHandler(req, res);
-
-      expect(getSession(sessionId)).toBeUndefined();
-      expect(res.clearCookie).toHaveBeenCalledWith("cp_session", { path: "/" });
-      expect(res.json).toHaveBeenCalledWith({ success: true });
-    });
-  });
-
-  describe("sessionHandler", () => {
-    it("returns authenticated false without session", () => {
-      const req = { cookies: {} } as any;
-      const res = { json: vi.fn() } as any;
-
-      sessionHandler(req, res);
-
-      expect(res.json).toHaveBeenCalledWith({ authenticated: false });
-    });
-
-    it("returns authenticated true with valid session", () => {
-      const sessionId = createSession("user-1");
-      const req = { cookies: { cp_session: sessionId } } as any;
-      const res = { json: vi.fn() } as any;
-
-      sessionHandler(req, res);
-
-      expect(res.json).toHaveBeenCalledWith({ authenticated: true, userId: "user-1" });
-    });
-  });
+test("wrong passwords are refused and then rate limited", async () => {
+  for (let i = 0; i < 3; i++) assert.equal((await login("nope")).status, 401);
+  assert.equal((await login("correct horse")).status, 429);
 });

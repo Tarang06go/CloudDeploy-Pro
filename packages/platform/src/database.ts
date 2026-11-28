@@ -1,76 +1,74 @@
-import pg, { Pool, PoolClient, PoolConfig } from "pg";
-import { getConfig } from "./config.js";
-import { createLogger } from "./logger.js";
+import { readFileSync } from "node:fs";
+import pg from "pg";
 
-const logger = createLogger("database");
+export type DatabasePool = pg.Pool;
 
-export interface DatabasePool {
-  query<T extends pg.QueryResultRow = pg.QueryResultRow>(text: string, params?: unknown[]): Promise<pg.QueryResult<T>>;
-  connect(): Promise<PoolClient>;
-  end(): Promise<void>;
-  on(event: "error", listener: (err: Error) => void): this;
+export type DatabaseSslMode = "disable" | "require" | "verify-full";
+
+export interface DatabaseSettings {
+  /** postgres://user@host:port/db — may omit the password. */
+  url: string;
+  /** Overrides any password in `url`. Kept separate so the URL holds no secret. */
+  password?: string;
+  /**
+   * - `disable`: plain TCP (local Docker Postgres).
+   * - `require`: TLS, without verifying the server certificate.
+   * - `verify-full`: TLS, verifying the certificate against `caFile` (or system CAs).
+   */
+  ssl?: DatabaseSslMode;
+  caFile?: string;
+  /** Maximum connections this process opens. */
+  maxConnections?: number;
 }
 
-function buildPoolConfig(): PoolConfig {
-  const config = getConfig();
-  const url = new URL(config.DATABASE_URL);
-  if (config.DATABASE_PASSWORD) url.password = config.DATABASE_PASSWORD;
+const PLACEHOLDER = /\[YOUR-[A-Z-]+\]/;
 
-  const ssl =
-    config.DATABASE_SSL === "require"
-      ? { rejectUnauthorized: true, ca: config.DATABASE_SSL_CA_FILE ? undefined : undefined }
-      : config.DATABASE_SSL === "allow"
-      ? { rejectUnauthorized: false }
-      : false;
-
-  return {
-    connectionString: url.toString(),
-    max: config.DATABASE_POOL_MAX,
-    ssl,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
-    application_name: "cloud-platform",
-  };
-}
-
-let poolInstance: Pool | null = null;
-
-export function getPool(): Pool {
-  if (!poolInstance) {
-    poolInstance = new Pool(buildPoolConfig());
-    poolInstance.on("error", (err) => logger.error({ err }, "unexpected database pool error"));
-  }
-  return poolInstance;
-}
-
-export function setPool(pool: Pool): void {
-  poolInstance = pool;
-}
-
-export async function closePool(): Promise<void> {
-  if (poolInstance) {
-    await poolInstance.end();
-    poolInstance = null;
-  }
-}
-
-export async function runMigration(sql: string): Promise<void> {
-  const pool = getPool();
-  await pool.query(sql);
-}
-
-export async function withTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  const pool = getPool();
-  const client = await pool.connect();
+/**
+ * Combine a password-less connection URL with a separately supplied password.
+ * The password is percent-encoded, so any characters are safe.
+ */
+export function resolveConnectionString(url: string, password?: string): string {
+  let parsed: URL;
   try {
-    await client.query("BEGIN");
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
+    parsed = new URL(url);
+  } catch {
+    throw new Error("DATABASE_URL is not a valid URL");
   }
+  if (password) {
+    parsed.password = encodeURIComponent(password);
+  } else if (PLACEHOLDER.test(decodeURIComponent(parsed.password))) {
+    throw new Error(
+      "DATABASE_URL still contains a placeholder password; set DATABASE_PASSWORD instead",
+    );
+  }
+  return parsed.toString();
+}
+
+function sslOptions(settings: DatabaseSettings): pg.PoolConfig["ssl"] {
+  switch (settings.ssl ?? "disable") {
+    case "disable":
+      return undefined;
+    case "require":
+      return { rejectUnauthorized: false };
+    case "verify-full":
+      return {
+        rejectUnauthorized: true,
+        ...(settings.caFile ? { ca: readFileSync(settings.caFile, "utf8") } : {}),
+      };
+  }
+}
+
+export function createPool(settings: DatabaseSettings | string): DatabasePool {
+  const config: DatabaseSettings = typeof settings === "string" ? { url: settings } : settings;
+  return new pg.Pool({
+    connectionString: resolveConnectionString(config.url, config.password),
+    ssl: sslOptions(config),
+    max: config.maxConnections ?? 10,
+    connectionTimeoutMillis: 5_000,
+    idleTimeoutMillis: 30_000,
+  });
+}
+
+export async function pingDatabase(pool: DatabasePool): Promise<void> {
+  await pool.query("SELECT 1");
 }

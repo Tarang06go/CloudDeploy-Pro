@@ -1,285 +1,301 @@
-import Docker from "dockerode";
-import { DeployError } from "./types.js";
+import { request } from "node:http";
 
-export class EngineError extends Error {
-  constructor(message: string, readonly cause?: Error) {
-    super(message);
-    this.name = "EngineError";
-  }
-}
-
-export interface DockerEngineOptions {
-  socketPath: string;
-  pullTimeoutMs?: number;
-}
-
+/**
+ * Minimal client for the Docker Engine API over a Unix socket. Podman serves
+ * the same API, so this works with either engine. Only the calls the platform
+ * needs are implemented.
+ */
 export class DockerEngine {
-  private readonly docker: Docker;
+  /** Docker-compatible API version; supported by Docker Engine 25 and later. */
+  private readonly prefix = "/v1.44";
 
-  constructor(private readonly options: DockerEngineOptions) {
-    this.docker = new Docker({
-      socketPath: options.socketPath,
-      // Don't use the default Promise-based API; we'll use callbacks for streaming
-    });
-  }
+  constructor(readonly socketPath: string) {}
 
   async ping(): Promise<void> {
-    try {
-      await this.docker.ping();
-    } catch (error) {
-      throw new EngineError(`Docker engine not reachable: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-    }
+    const response = await this.call("GET", "/_ping");
+    if (response.status !== 200) throw new EngineError(response.status, response.body);
   }
 
-  async ensureNetwork(name: string, labels?: Record<string, string>): Promise<void> {
-    try {
-      const networks = await this.docker.listNetworks({ filters: { name: [name] } });
-      if (networks.length > 0) return;
-      await this.docker.createNetwork({
-        Name: name,
-        Driver: "bridge",
-        Labels: labels ?? {},
-        EnableIPv6: false,
-        Internal: false,
-      });
-    } catch (error) {
-      throw new EngineError(`Failed to create network ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-    }
-  }
-
-  async removeNetwork(name: string): Promise<void> {
-    try {
-      const network = this.docker.getNetwork(name);
-      await network.remove();
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode !== 404) {
-        throw new EngineError(`Failed to remove network ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
+  /**
+   * Pull an image. The engine streams JSON progress lines and reports a failed
+   * pull either as an HTTP error or as an `error` line in the stream.
+   */
+  async pull(image: string, timeoutMs: number): Promise<void> {
+    const response = await this.call(
+      "POST",
+      `/images/create?fromImage=${encodeURIComponent(image)}`,
+      undefined,
+      timeoutMs,
+    );
+    if (response.status !== 200) throw new EngineError(response.status, response.body);
+    for (const line of response.body.split("\n")) {
+      if (!line.trim()) continue;
+      let message: { error?: string; errorDetail?: { message?: string } };
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
       }
+      const error = message.errorDetail?.message ?? message.error;
+      if (error) throw new EngineError(500, error);
     }
   }
 
-  async createVolume(name: string, labels?: Record<string, string>): Promise<void> {
-    try {
-      const volumes = await this.docker.listVolumes({ filters: { name: [name] } });
-      if (volumes.Volumes?.some((v) => v.Name === name)) return;
-      await this.docker.createVolume({ Name: name, Labels: labels ?? {} });
-    } catch (error) {
-      throw new EngineError(`Failed to create volume ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-    }
-  }
-
-  async removeVolume(name: string): Promise<void> {
-    try {
-      const volume = this.docker.getVolume(name);
-      await volume.remove();
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode !== 404) {
-        throw new EngineError(`Failed to remove volume ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-      }
-    }
-  }
-
-  async listVolumes(filterLabel?: string): Promise<string[]> {
-    try {
-      const filters: Record<string, string[]> = {};
-      if (filterLabel) filters.label = [filterLabel];
-      const result = await this.docker.listVolumes({ filters });
-      return result.Volumes?.map((v) => v.Name) ?? [];
-    } catch (error) {
-      throw new EngineError(`Failed to list volumes: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-    }
-  }
-
-  async pull(image: string, timeoutMs = 5 * 60_000): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new EngineError(`Pull timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-
-      this.docker.pull(image, (err, stream) => {
-        clearTimeout(timer);
-        if (err) return reject(new EngineError(`Failed to pull ${image}: ${err.message}`, err));
-        if (!stream) return reject(new EngineError(`No stream returned for pull ${image}`));
-
-        this.docker.modem.followProgress(stream, onFinished, onProgress);
-
-        function onFinished(err: Error | null): void {
-          if (err) reject(new EngineError(`Pull failed for ${image}: ${err.message}`, err));
-          else resolve();
-        }
-
-        function onProgress(event: Record<string, unknown>): void {
-          // Progress events are emitted but we don't need to handle them here
-        }
-      });
-    });
-  }
-
-  async createContainer(name: string, config: Docker.ContainerCreateOptions): Promise<void> {
-    try {
-      await this.docker.createContainer({ ...config, name });
-    } catch (error) {
-      const err = error as { statusCode?: number; json?: { message?: string } };
-      if (err.statusCode === 409) {
-        // Container with this name already exists
-        throw new EngineError(`Container ${name} already exists`);
-      }
-      throw new EngineError(`Failed to create container ${name}: ${err.json?.message ?? error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-    }
+  async createContainer(name: string, spec: unknown): Promise<void> {
+    const response = await this.call(
+      "POST",
+      `/containers/create?name=${encodeURIComponent(name)}`,
+      spec,
+    );
+    if (response.status !== 201) throw new EngineError(response.status, response.body);
   }
 
   async startContainer(name: string): Promise<void> {
-    try {
-      const container = this.docker.getContainer(name);
-      await container.start();
-    } catch (error) {
-      throw new EngineError(`Failed to start container ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
+    const response = await this.call("POST", `/containers/${encodeURIComponent(name)}/start`);
+    // 304: already running.
+    if (response.status !== 204 && response.status !== 304) {
+      throw new EngineError(response.status, response.body);
     }
   }
 
-  async stopContainer(name: string, timeout = 10): Promise<void> {
-    try {
-      const container = this.docker.getContainer(name);
-      await container.stop({ t: timeout });
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode !== 404 && err.statusCode !== 304) {
-        throw new EngineError(`Failed to stop container ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-      }
+  /** Stop a container (SIGTERM, then SIGKILL after `seconds`). Succeeds if it is stopped or gone. */
+  async stopContainer(name: string, seconds = 10): Promise<void> {
+    const response = await this.call(
+      "POST",
+      `/containers/${encodeURIComponent(name)}/stop?t=${seconds}`,
+      undefined,
+      (seconds + 20) * 1000,
+    );
+    if (![204, 304, 404].includes(response.status)) {
+      throw new EngineError(response.status, response.body);
     }
   }
 
-  async removeContainer(name: string, force = true): Promise<void> {
-    try {
-      const container = this.docker.getContainer(name);
-      await container.remove({ force, v: true });
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode !== 404) {
-        throw new EngineError(`Failed to remove container ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-      }
-    }
-  }
-
-  async inspectContainer(name: string): Promise<Docker.ContainerInspectInfo | null> {
-    try {
-      const container = this.docker.getContainer(name);
-      return await container.inspect();
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode === 404) return null;
-      throw new EngineError(`Failed to inspect container ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-    }
-  }
-
-  async listContainers(filterLabel?: string): Promise<string[]> {
-    try {
-      const filters: Record<string, string[]> = { status: ["created", "running", "paused", "restarting", "exited", "dead"] };
-      if (filterLabel) filters.label = [filterLabel];
-      const containers = await this.docker.listContainers({ all: true, filters });
-      return containers.map((c) => c.Names[0]?.replace(/^\//, "") ?? c.Id).filter(Boolean);
-    } catch (error) {
-      throw new EngineError(`Failed to list containers: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-    }
-  }
-
-  async connectNetwork(networkName: string, containerName: string, aliases: string[] = []): Promise<void> {
-    try {
-      const network = this.docker.getNetwork(networkName);
-      await network.connect({ Container: containerName, EndpointConfig: { Aliases: aliases } });
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode !== 404 && err.statusCode !== 304) {
-        throw new EngineError(`Failed to connect ${containerName} to ${networkName}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-      }
-    }
-  }
-
+  /** The last `tail` lines of a container's stdout and stderr, or null if it does not exist. */
   async containerLogs(name: string, tail: number): Promise<string | null> {
-    try {
-      const container = this.docker.getContainer(name);
-      const stream = await container.logs({ stdout: true, stderr: true, tail, follow: false });
-      return new Promise((resolve, reject) => {
-        const chunks: Buffer[] = [];
-        stream.on("data", (chunk: Buffer) => chunks.push(chunk));
-        stream.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-        stream.on("error", reject);
-      });
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode === 404) return null;
-      throw new EngineError(`Failed to get logs for ${name}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
+    const response = await this.callRaw(
+      "GET",
+      `/containers/${encodeURIComponent(name)}/logs?stdout=true&stderr=true&timestamps=true&tail=${tail}`,
+    );
+    if (response.status === 404) return null;
+    if (response.status !== 200) {
+      throw new EngineError(response.status, response.body.toString("utf8"));
+    }
+    return demultiplex(response.body);
+  }
+
+  /** Total bytes received on all networks, or null if the container is not running. */
+  async receivedBytes(name: string): Promise<number | null> {
+    const response = await this.call(
+      "GET",
+      `/containers/${encodeURIComponent(name)}/stats?stream=false&one-shot=true`,
+    );
+    if (response.status === 404) return null;
+    if (response.status !== 200) throw new EngineError(response.status, response.body);
+    const stats = JSON.parse(response.body) as {
+      networks?: Record<string, { rx_bytes: number }>;
+    };
+    if (!stats.networks) return null;
+    return Object.values(stats.networks).reduce((sum, network) => sum + network.rx_bytes, 0);
+  }
+
+  /** Container details, or null if there is no such container. */
+  async inspectContainer(name: string): Promise<ContainerInspect | null> {
+    const response = await this.call("GET", `/containers/${encodeURIComponent(name)}/json`);
+    if (response.status === 404) return null;
+    if (response.status !== 200) throw new EngineError(response.status, response.body);
+    return JSON.parse(response.body) as ContainerInspect;
+  }
+
+  /** Force-remove a container. Succeeds if it does not exist. */
+  async removeContainer(name: string): Promise<void> {
+    const response = await this.call(
+      "DELETE",
+      `/containers/${encodeURIComponent(name)}?force=true&v=true`,
+    );
+    if (response.status !== 204 && response.status !== 404) {
+      throw new EngineError(response.status, response.body);
     }
   }
 
-  async receivedBytes(containerName: string): Promise<number | null> {
-    try {
-      const container = this.docker.getContainer(containerName);
-      const stats = await container.stats({ stream: false });
-      return stats.network?.rx_bytes ?? null;
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode === 404) return null;
-      throw new EngineError(`Failed to get network stats for ${containerName}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
+  /** Remove an image. Succeeds if it does not exist or is still in use. */
+  async removeImage(name: string): Promise<void> {
+    const response = await this.call("DELETE", `/images/${encodeURIComponent(name)}`);
+    if (![200, 404, 409].includes(response.status)) {
+      throw new EngineError(response.status, response.body);
     }
   }
 
-  async removeImage(image: string): Promise<void> {
-    try {
-      await this.docker.getImage(image).remove({ force: true, noprune: false });
-    } catch (error) {
-      const err = error as { statusCode?: number };
-      if (err.statusCode !== 404) {
-        throw new EngineError(`Failed to remove image ${image}: ${error instanceof Error ? error.message : String(error)}`, error instanceof Error ? error : undefined);
-      }
+  /** Names of containers (running or not) that carry the given label. */
+  async listContainers(label: string): Promise<string[]> {
+    const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
+    const response = await this.call("GET", `/containers/json?all=true&filters=${filters}`);
+    if (response.status !== 200) throw new EngineError(response.status, response.body);
+    return (JSON.parse(response.body) as Array<{ Names: string[] }>).map((container) =>
+      container.Names[0]!.replace(/^\//, ""),
+    );
+  }
+
+  /** Create a named volume; an existing one is kept. */
+  async createVolume(name: string, labels: Record<string, string>): Promise<void> {
+    const response = await this.call("POST", "/volumes/create", { Name: name, Labels: labels });
+    if (response.status !== 201 && response.status !== 200) {
+      throw new EngineError(response.status, response.body);
     }
   }
 
-  async buildImage(contextPath: string, options: {
-    dockerfile: string;
-    tag: string;
-    buildArgs?: Record<string, string>;
-    target?: string;
-    onProgress?: (event: Docker.BuildOutput) => void;
-  }): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const tar = await import("tar-fs");
-      const pack = tar.pack(contextPath, {
-        ignore: (name) => name === ".git" || name.startsWith(".git/"),
-      });
+  /** Names of volumes that carry the given label. */
+  async listVolumes(label: string): Promise<string[]> {
+    const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
+    const response = await this.call("GET", `/volumes?filters=${filters}`);
+    if (response.status !== 200) throw new EngineError(response.status, response.body);
+    const body = JSON.parse(response.body) as { Volumes: Array<{ Name: string }> | null };
+    return (body.Volumes ?? []).map((volume) => volume.Name);
+  }
 
-      this.docker.buildImage(pack, {
-        dockerfile: options.dockerfile,
-        t: options.tag,
-        buildargs: options.buildArgs,
-        target: options.target,
-        forcerm: true,
-        pull: false,
-        networkmode: "default",
-      }, (err, stream) => {
-        if (err) return reject(new EngineError(`Build failed to start: ${err.message}`, err));
-        if (!stream) return reject(new EngineError("No build stream returned"));
+  /** Remove a volume. Succeeds if it does not exist. */
+  async removeVolume(name: string): Promise<void> {
+    const response = await this.call("DELETE", `/volumes/${encodeURIComponent(name)}?force=true`);
+    if (response.status !== 204 && response.status !== 404) {
+      throw new EngineError(response.status, response.body);
+    }
+  }
 
-        this.docker.modem.followProgress(stream, onFinished, onProgress);
-
-        function onFinished(err: Error | null, output: Docker.BuildOutput[]): void {
-          if (err) {
-            const reason = output
-              .reverse()
-              .find((o) => o.error)
-              ?.error ?? err.message;
-            reject(new DeployError(`Build failed: ${reason}`));
-          } else {
-            resolve();
-          }
-        }
-
-        function onProgress(event: Docker.BuildOutput): void {
-          options.onProgress?.(event);
-        }
-      });
+  /** Attach a (not yet started) container to another network under extra host names. */
+  async connectNetwork(network: string, container: string, aliases: string[]): Promise<void> {
+    const response = await this.call("POST", `/networks/${encodeURIComponent(network)}/connect`, {
+      Container: container,
+      EndpointConfig: { Aliases: aliases },
     });
+    if (response.status !== 200) throw new EngineError(response.status, response.body);
+  }
+
+  /** Remove a network. Succeeds if it does not exist. */
+  async removeNetwork(name: string): Promise<void> {
+    const response = await this.call("DELETE", `/networks/${encodeURIComponent(name)}`);
+    if (response.status !== 204 && response.status !== 200 && response.status !== 404) {
+      throw new EngineError(response.status, response.body);
+    }
+  }
+
+  /** Create a bridge network unless it already exists. */
+  async ensureNetwork(
+    name: string,
+    labels: Record<string, string> = { "cloud-platform.network": "apps" },
+  ): Promise<void> {
+    const existing = await this.call("GET", `/networks/${encodeURIComponent(name)}`);
+    if (existing.status === 200) return;
+    if (existing.status !== 404) throw new EngineError(existing.status, existing.body);
+    const created = await this.call("POST", "/networks/create", {
+      Name: name,
+      Driver: "bridge",
+      Labels: labels,
+    });
+    // 409: created concurrently by someone else.
+    if (created.status !== 201 && created.status !== 409) {
+      throw new EngineError(created.status, created.body);
+    }
+  }
+
+  private async call(
+    method: string,
+    path: string,
+    body?: unknown,
+    timeoutMs = 30_000,
+  ): Promise<{ status: number; body: string }> {
+    const response = await this.callRaw(method, path, body, timeoutMs);
+    return { status: response.status, body: response.body.toString("utf8") };
+  }
+
+  private callRaw(
+    method: string,
+    path: string,
+    body?: unknown,
+    timeoutMs = 30_000,
+  ): Promise<{ status: number; body: Buffer }> {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    return new Promise((resolve, reject) => {
+      const req = request(
+        {
+          socketPath: this.socketPath,
+          method,
+          path: path === "/_ping" ? path : `${this.prefix}${path}`,
+          headers: {
+            Host: "docker",
+            ...(payload
+              ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
+              : {}),
+          },
+          timeout: timeoutMs,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () =>
+            resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }),
+          );
+          res.on("error", reject);
+        },
+      );
+      req.on("timeout", () =>
+        req.destroy(new Error(`container engine timed out after ${timeoutMs} ms`)),
+      );
+      req.on("error", reject);
+      if (payload) req.write(payload);
+      req.end();
+    });
+  }
+}
+
+/**
+ * Container logs without a TTY come as frames: an 8-byte header (stream type,
+ * three zero bytes, big-endian length) followed by the payload.
+ */
+export function demultiplex(buffer: Buffer): string {
+  const parts: Buffer[] = [];
+  let offset = 0;
+  while (
+    offset + 8 <= buffer.length &&
+    buffer[offset]! <= 2 &&
+    buffer.readUIntBE(offset + 1, 3) === 0
+  ) {
+    const length = buffer.readUInt32BE(offset + 4);
+    parts.push(buffer.subarray(offset + 8, offset + 8 + length));
+    offset += 8 + length;
+  }
+  // Not framed (a container with a TTY): the body is the plain log.
+  if (offset === 0) return buffer.toString("utf8");
+  return Buffer.concat(parts).toString("utf8");
+}
+
+export interface ContainerInspect {
+  State: {
+    Status: "created" | "running" | "paused" | "restarting" | "removing" | "exited" | "dead";
+    ExitCode: number;
+    /** RFC 3339; "0001-01-01T00:00:00Z" when never started. */
+    StartedAt?: string;
+  };
+  RestartCount: number;
+  Config: { Labels: Record<string, string> | null };
+}
+
+/** An error response from the container engine. */
+export class EngineError extends Error {
+  constructor(
+    readonly status: number,
+    body: string,
+  ) {
+    super(EngineError.messageFrom(body));
+    this.name = "EngineError";
+  }
+
+  private static messageFrom(body: string): string {
+    try {
+      const parsed = JSON.parse(body) as { message?: string; cause?: string };
+      if (parsed.message) return parsed.message;
+    } catch {
+      // Not JSON: use the raw text.
+    }
+    return body.trim() || "container engine error";
   }
 }

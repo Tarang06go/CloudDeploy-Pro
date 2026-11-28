@@ -41,11 +41,7 @@ CREATE TABLE IF NOT EXISTS deployments (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     started_at TIMESTAMPTZ,
     deploy_started_at TIMESTAMPTZ,
-    finished_at TIMESTAMPTZ,
-    CONSTRAINT deployments_one_active_per_project EXCLUDE USING gist (
-        project_id WITH =,
-        status WITH =
-    ) WHERE (status IN ('pending', 'building', 'deploying'))
+    finished_at TIMESTAMPTZ
 );
 
 -- Indexes

@@ -15,13 +15,19 @@ import {
 } from "./types.js";
 
 export interface LocalRuntimeOptions {
+  /** Docker or Podman API socket. */
   socketPath: string;
+  /**
+   * Network the app containers join. It is separate from the platform's own
+   * network, so apps cannot reach the database or the API's internals.
+   */
   network?: string;
   memoryMb: number;
   cpus: number;
   pullTimeoutMs?: number;
 }
 
+/** Keep engine messages short and on one line before showing them to users. */
 function shorten(message: string, max = 300): string {
   const oneLine = message.replace(/\s+/g, " ").trim();
   return oneLine.length > max ? `${oneLine.slice(0, max - 1)}…` : oneLine;
@@ -31,11 +37,12 @@ const PULL_NOT_FOUND =
   /not found|manifest unknown|pull access denied|unauthorized|access to the resource is denied|does not exist|name unknown/i;
 const PORT_IN_USE = /address already in use|port is already allocated|bind/i;
 
+/** Runs apps as containers on the local Docker or Podman engine. */
 export class LocalRuntime implements Runtime {
   private readonly engine: DockerEngine;
 
   constructor(private readonly options: LocalRuntimeOptions) {
-    this.engine = new DockerEngine({ socketPath: options.socketPath, pullTimeoutMs: options.pullTimeoutMs });
+    this.engine = new DockerEngine(options.socketPath);
   }
 
   async prepare(): Promise<void> {
@@ -51,10 +58,11 @@ export class LocalRuntime implements Runtime {
     const pulls = spec.compose
       ? services.filter((service) => service.pull).map((service) => service.image)
       : spec.pull
-      ? [spec.image]
-      : [];
+        ? [spec.image]
+        : [];
     for (const image of new Set(pulls)) await this.pull(image);
 
+    // Replace whatever version is running. Phase 1 accepts the short gap.
     await this.remove(spec.projectId);
 
     try {
@@ -113,6 +121,11 @@ export class LocalRuntime implements Runtime {
     await this.engine.startContainer(name);
   }
 
+  /**
+   * Start a compose app: every service on a network private to the project,
+   * reachable by its service name. Only the public service publishes a port
+   * and joins the shared apps network (for health checks).
+   */
   private async startCompose(spec: AppSpec, plan: ComposePlan): Promise<void> {
     const labels = { [LABELS.project]: spec.projectId };
     const network = projectNetwork(spec.projectId);
@@ -161,6 +174,8 @@ export class LocalRuntime implements Runtime {
         },
         NetworkingConfig: { EndpointsConfig: { [network]: { Aliases: [service.name] } } },
       });
+      // The public service, and services that publish ports (they get their own
+      // URL through the proxy), also join the shared apps network.
       if ((isPublic || service.httpPort) && this.options.network) {
         await this.engine.connectNetwork(this.options.network, name, []);
       }
@@ -176,10 +191,10 @@ export class LocalRuntime implements Runtime {
       status === "running"
         ? "running"
         : status === "restarting"
-        ? "restarting"
-        : status === "created"
-        ? "starting"
-        : "exited";
+          ? "restarting"
+          : status === "created"
+            ? "starting"
+            : "exited";
     const startedAt = container.State.StartedAt ? new Date(container.State.StartedAt) : null;
     return {
       state,
@@ -196,6 +211,7 @@ export class LocalRuntime implements Runtime {
     for (const name of names) await this.engine.removeContainer(name);
   }
 
+  /** Container names of a version, in start order (dependencies first). */
   private containerNames(spec: AppSpec): string[] {
     if (!spec.compose) return [appName(spec.projectId)];
     return spec.compose.services.map((service) =>
@@ -207,6 +223,7 @@ export class LocalRuntime implements Runtime {
 
   async stop(projectId: string): Promise<void> {
     const names = await this.engine.listContainers(`${LABELS.project}=${projectId}`);
+    // The public container first, so no request reaches a half-stopped app.
     const ordered = [appName(projectId), ...names.filter((name) => name !== appName(projectId))];
     for (const name of ordered) await this.engine.stopContainer(name);
   }
@@ -233,6 +250,7 @@ export class LocalRuntime implements Runtime {
 
   async logs(projectId: string, service: string | null, tail: number): Promise<string | null> {
     const name = service ? serviceContainerName(projectId, service) : appName(projectId);
+    // The public service of a compose app runs under the project's main name.
     const log = await this.engine.containerLogs(name, tail);
     if (log !== null || !service) return log;
     const main = await this.engine.inspectContainer(appName(projectId));
@@ -258,13 +276,25 @@ export class LocalRuntime implements Runtime {
 }
 
 export interface LocalRouterOptions {
+  /** Host name in app URLs shown to users, e.g. localhost. */
   publicHost: string;
+  /**
+   * How the platform reaches apps for health checks:
+   * - "network": by container name on the apps network (API in a container);
+   * - "host": through the published port on `probeHost` (API on the host).
+   */
   probeVia: "network" | "host";
   probeHost?: string;
   probeTimeoutMs?: number;
+  /**
+   * With a domain, apps get https://<project>.<appDomain> and compose services
+   * https://<service>.<project>.<appDomain> (a reverse proxy routes them).
+   * Without one, http://<publicHost>:<port>.
+   */
   appDomain?: string;
 }
 
+/** Apps are reached on their published host port. */
 export class LocalRouter implements Router {
   constructor(private readonly options: LocalRouterOptions) {}
 

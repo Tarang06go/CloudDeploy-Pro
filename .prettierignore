@@ -1,0 +1,8 @@
+node_modules
+dist
+.next
+package-lock.json
+cloud_platform_baseline.md
+phase-*.md
+
+cloud_native_deployment_audit/

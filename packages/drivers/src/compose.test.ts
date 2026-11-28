@@ -1,346 +1,191 @@
-import { describe, it, expect } from "vitest";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import {
+  choosePublicService,
+  containerPortOf,
+  interpolate,
   parseCompose,
   parseEnvFile,
-  interpolate,
   splitCommand,
-  containerPortOf,
-  choosePublicService,
-  COMPOSE_FILE_NAMES,
 } from "./compose.js";
 import { DeployError } from "./types.js";
 
-describe("parseEnvFile", () => {
-  it("parses simple KEY=VALUE", () => {
-    expect(parseEnvFile("FOO=bar")).toEqual({ FOO: "bar" });
-  });
+const FILE = "compose.yaml";
 
-  it("handles quoted values", () => {
-    expect(parseEnvFile('FOO="bar baz"')).toEqual({ FOO: "bar baz" });
-    expect(parseEnvFile("FOO='bar baz'")).toEqual({ FOO: "bar baz" });
-  });
-
-  it("ignores comments and blank lines", () => {
-    expect(parseEnvFile("# comment\nFOO=bar\n\nBAZ=qux")).toEqual({ FOO: "bar", BAZ: "qux" });
-  });
-
-  it("handles export prefix", () => {
-    expect(parseEnvFile("export FOO=bar")).toEqual({ FOO: "bar" });
-  });
-
-  it("handles inline comments", () => {
-    expect(parseEnvFile("FOO=bar # comment")).toEqual({ FOO: "bar" });
-  });
-});
-
-describe("interpolate", () => {
-  const vars = { FOO: "bar", BAZ: "qux", EMPTY: "" };
-
-  it("replaces ${VAR}", () => {
-    expect(interpolate("hello ${FOO}", vars, "test")).toBe("hello bar");
-  });
-
-  it("replaces $VAR", () => {
-    expect(interpolate("hello $FOO", vars, "test")).toBe("hello bar");
-  });
-
-  it("handles default values :-", () => {
-    expect(interpolate("${MISSING:-default}", vars, "test")).toBe("default");
-    expect(interpolate("${EMPTY:-default}", vars, "test")).toBe("default");
-    expect(interpolate("${FOO:-default}", vars, "test")).toBe("bar");
-  });
-
-  it("handles default values -", () => {
-    expect(interpolate("${MISSING-default}", vars, "test")).toBe("default");
-    expect(interpolate("${EMPTY-default}", vars, "test")).toBe("");
-    expect(interpolate("${FOO-default}", vars, "test")).toBe("bar");
-  });
-
-  it("handles alternate values :+", () => {
-    expect(interpolate("${FOO:+alt}", vars, "test")).toBe("alt");
-    expect(interpolate("${EMPTY:+alt}", vars, "test")).toBe("");
-    expect(interpolate("${MISSING:+alt}", vars, "test")).toBe("");
-  });
-
-  it("handles mandatory variables :?", () => {
-    expect(() => interpolate("${MISSING:?error}", vars, "test")).toThrow("needs the variable MISSING");
-    expect(() => interpolate("${EMPTY:?error}", vars, "test")).toThrow("needs the variable EMPTY");
-  });
-
-  it("escapes $$", () => {
-    expect(interpolate("$$FOO", vars, "test")).toBe("$FOO");
-  });
-
-  it("works in arrays and objects", () => {
-    const obj = { arr: ["${FOO}", "${BAZ}"], nested: { key: "$FOO" } };
-    expect(interpolateAll(obj, vars, "test")).toEqual({ arr: ["bar", "qux"], nested: { key: "bar" } });
-  });
-});
-
-function interpolateAll(value: unknown, vars: Record<string, string>, where: string): unknown {
-  if (typeof value === "string") return interpolate(value, vars, where);
-  if (Array.isArray(value)) return value.map((item) => interpolateAll(item, vars, where));
-  if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, interpolateAll(item, vars, where)]),
-    );
-  }
-  return value;
+function parse(text: string, files: Record<string, string> = {}, env: Record<string, string> = {}) {
+  return parseCompose(text, { file: FILE, env, readFile: (path) => files[path] ?? null });
 }
 
-describe("splitCommand", () => {
-  it("splits simple commands", () => {
-    expect(splitCommand("npm start")).toEqual(["npm", "start"]);
-  });
+function refused(text: string, pattern: RegExp, files: Record<string, string> = {}) {
+  assert.throws(
+    () => parse(text, files),
+    (error: unknown) => error instanceof DeployError && pattern.test(error.reason),
+  );
+}
 
-  it("handles quoted arguments", () => {
-    expect(splitCommand('echo "hello world"')).toEqual(["echo", "hello world"]);
-    expect(splitCommand("echo 'hello world'")).toEqual(["echo", "hello world"]);
-  });
-
-  it("handles escaped quotes", () => {
-    expect(splitCommand('echo "hello \\"world\\""')).toEqual(["echo", 'hello "world"']);
-  });
-
-  it("handles escaped backslashes", () => {
-    expect(splitCommand("echo foo\\ bar")).toEqual(["echo", "foo bar"]);
-  });
-
-  it("throws on unclosed quote", () => {
-    expect(() => splitCommand('echo "unclosed')).toThrow("unclosed quote");
-  });
-});
-
-describe("containerPortOf", () => {
-  it("parses port mappings", () => {
-    expect(containerPortOf("80")).toBe(80);
-    expect(containerPortOf("8080:80")).toBe(80);
-    expect(containerPortOf("127.0.0.1:8080:80/tcp")).toBe(80);
-    expect(containerPortOf({ target: 80 })).toBe(80);
-    expect(containerPortOf({ target: "8080" })).toBe(8080);
-    expect(containerPortOf("invalid")).toBeNull();
-  });
-});
-
-describe("choosePublicService", () => {
-  const baseParsed = {
-    services: [
-      { name: "web", publishes: true, port: 3000 },
-      { name: "api", publishes: true, port: 8000 },
-      { name: "db", publishes: false, port: null },
-    ],
-    warnings: [],
-  };
-
-  it("returns requested service", () => {
-    const service = choosePublicService(baseParsed, "compose.yaml", "api");
-    expect(service.name).toBe("api");
-  });
-
-  it("throws if requested service not found", () => {
-    expect(() => choosePublicService(baseParsed, "compose.yaml", "missing")).toThrow("has no service named missing");
-  });
-
-  it("returns only service if one exists", () => {
-    const single = { services: [{ name: "web", publishes: false, port: null }], warnings: [] };
-    expect(choosePublicService(single, "compose.yaml").name).toBe("web");
-  });
-
-  it("returns only publishing service", () => {
-    const onePub = {
-      services: [
-        { name: "web", publishes: true, port: 3000 },
-        { name: "db", publishes: false, port: null },
-      ],
-      warnings: [],
-    };
-    expect(choosePublicService(onePub, "compose.yaml").name).toBe("web");
-  });
-
-  it("throws if no service publishes and multiple exist", () => {
-    const nonePub = {
-      services: [
-        { name: "web", publishes: false, port: null },
-        { name: "api", publishes: false, port: null },
-      ],
-      warnings: [],
-    };
-    expect(() => choosePublicService(nonePub, "compose.yaml")).toThrow("None of the services in compose.yaml publishes a port");
-  });
-
-  it("throws if multiple services publish ports", () => {
-    expect(() => choosePublicService(baseParsed, "compose.yaml")).toThrow("Several services in compose.yaml publish ports");
-  });
-});
-
-describe("parseCompose", () => {
-  const readFile = (path: string) => (path === ".env" ? "FOO=bar" : null);
-  const baseOptions = {
-    file: "compose.yaml",
-    env: { PROJECT_VAR: "project-value" },
-    readFile,
-    maxServices: 5,
-  };
-
-  it("parses a simple service with image", () => {
-    const yaml = `
+const WEB_AND_DB = `
 services:
   web:
-    image: nginx:alpine
-    ports:
-      - "80:80"
-`;
-    const result = parseCompose(yaml, baseOptions);
-    expect(result.services).toHaveLength(1);
-    expect(result.services[0].name).toBe("web");
-    expect(result.services[0].image).toBe("docker.io/library/nginx:alpine");
-    expect(result.services[0].pull).toBe(true);
-    expect(result.services[0].publishes).toBe(true);
-    expect(result.services[0].port).toBe(80);
-  });
-
-  it("parses a service with build", () => {
-    const yaml = `
-services:
-  web:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    ports:
-      - "3000:3000"
-`;
-    const result = parseCompose(yaml, baseOptions);
-    expect(result.services[0].build).toEqual({
-      context: ".",
-      dockerfile: "Dockerfile",
-      args: {},
-      target: null,
-    });
-    expect(result.services[0].pull).toBe(false);
-  });
-
-  it("interpolates environment variables", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
+    build: .
+    ports: ["8080:3000"]
     environment:
-      - FOO=bar
-      - BAZ=${FOO}
-      - PROJECT_VAR
-`;
-    const result = parseCompose(yaml, baseOptions);
-    expect(result.services[0].env.FOO).toBe("bar");
-    expect(result.services[0].env.BAZ).toBe("bar");
-    expect(result.services[0].env.PROJECT_VAR).toBe("project-value");
-  });
-
-  it("handles env_file", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-    env_file:
-      - .env
-`;
-    const result = parseCompose(yaml, baseOptions);
-    expect(result.services[0].env.FOO).toBe("bar");
-  });
-
-  it("rejects refused keys", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-    privileged: true
-`;
-    expect(() => parseCompose(yaml, baseOptions)).toThrow("runs the container privileged");
-  });
-
-  it("rejects host path mounts", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-    volumes:
-      - /host/path:/container/path
-`;
-    expect(() => parseCompose(yaml, baseOptions)).toThrow("mounts /host/path from the host");
-  });
-
-  it("allows named volumes", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-    volumes:
-      - mydata:/data
-volumes:
-  mydata: {}
-`;
-    const result = parseCompose(yaml, baseOptions);
-    expect(result.services[0].volumes).toEqual([{ name: "mydata", target: "/data", readOnly: false }]);
-  });
-
-  it("copies repository folder mounts into image", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-    volumes:
-      - ./src:/app/src
-`;
-    const result = parseCompose(yaml, baseOptions);
-    expect(result.services[0].copies).toEqual([{ source: "src", target: "/app/src" }]);
-  });
-
-  it("rejects external volumes", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-volumes:
-  mydata:
-    external: true
-`;
-    expect(() => parseCompose(yaml, baseOptions)).toThrow("uses an external volume or driver options");
-  });
-
-  it("handles depends_on", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-    depends_on:
-      - db
+      DATABASE_URL: postgres://app:\${DB_PASSWORD:-secret}@db:5432/app
+    depends_on: [db]
   db:
-    image: postgres:16
+    image: postgres:17-alpine
+    environment:
+      - POSTGRES_PASSWORD=\${DB_PASSWORD:-secret}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+volumes:
+  db-data:
 `;
-    const result = parseCompose(yaml, baseOptions);
-    expect(result.services[0].dependsOn).toEqual(["db"]);
-    // db should come first in start order
-    expect(result.services[0].name).toBe("db");
-    expect(result.services[1].name).toBe("web");
-  });
 
-  it("detects circular dependencies", () => {
-    const yaml = `
-services:
-  web:
-    image: nginx:alpine
-    depends_on:
-      - api
-  api:
-    image: node:20
-    depends_on:
-      - web
-`;
-    expect(() => parseCompose(yaml, baseOptions)).toThrow("depend on each other in a circle");
-  });
+test("a web app with a database: dependencies first, the web service gets the URL", () => {
+  const parsed = parse(WEB_AND_DB);
+  assert.deepEqual(
+    parsed.services.map((service) => service.name),
+    ["db", "web"],
+  );
+  const [db, web] = parsed.services;
+  assert.equal(db!.image, "docker.io/library/postgres:17-alpine");
+  assert.deepEqual(db!.volumes, [
+    { name: "db-data", target: "/var/lib/postgresql/data", readOnly: false },
+  ]);
+  assert.equal(db!.env.POSTGRES_PASSWORD, "secret");
+  assert.deepEqual(web!.build, { context: ".", dockerfile: "Dockerfile", args: {}, target: null });
+  assert.equal(web!.port, 3000);
+  assert.equal(web!.env.DATABASE_URL, "postgres://app:secret@db:5432/app");
+  assert.equal(choosePublicService(parsed, FILE).name, "web");
+});
 
-  it("enforces max services limit", () => {
-    const services = Array.from({ length: 6 }, (_, i) => `  s${i}:\n    image: alpine`).join("\n");
-    const yaml = `services:\n${services}`;
-    expect(() => parseCompose(yaml, baseOptions)).toThrow("has 6 services; the platform runs at most 5 per project");
+test("project variables fill ${VAR} and win over the repository's .env", () => {
+  const parsed = parse(WEB_AND_DB, { ".env": "DB_PASSWORD=from-dotenv\n" }, {});
+  assert.equal(parsed.services[0]!.env.POSTGRES_PASSWORD, "from-dotenv");
+  const overridden = parse(
+    WEB_AND_DB,
+    { ".env": "DB_PASSWORD=from-dotenv\n" },
+    {
+      DB_PASSWORD: "from-project",
+    },
+  );
+  assert.equal(overridden.services[0]!.env.POSTGRES_PASSWORD, "from-project");
+});
+
+test("interpolation follows Docker Compose", () => {
+  const vars = { SET: "x", EMPTY: "" };
+  assert.equal(interpolate("$SET-${SET}-$$SET", vars, "t"), "x-x-$SET");
+  assert.equal(interpolate("${MISSING:-d} ${EMPTY:-d} ${EMPTY-d}", vars, "t"), "d d ");
+  assert.equal(interpolate("${SET:+alt}${EMPTY:+alt}", vars, "t"), "alt");
+  assert.throws(() => interpolate("${MISSING:?needed}", vars, "t"), /MISSING \(needed\)/);
+});
+
+test("host folders, privileged mode and the host network are refused", () => {
+  refused(
+    `services:\n  app:\n    image: nginx\n    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]`,
+    /mounts \/var\/run\/docker.sock from the host/,
+  );
+  refused(`services:\n  app:\n    image: nginx\n    privileged: true`, /privileged/);
+  refused(`services:\n  app:\n    image: nginx\n    network_mode: host`, /network mode/);
+  refused(`services:\n  app:\n    image: nginx\n    cap_add: [SYS_ADMIN]`, /capabilities/);
+  refused(`services:\n  app:\n    build: ../elsewhere\n`, /outside the repository/);
+  refused(
+    `services:\n  app:\n    image: nginx\nvolumes:\n  data:\n    external: true`,
+    /external volume/,
+  );
+  // Harmless "off" values are fine.
+  assert.equal(
+    parse(`services:\n  app:\n    image: nginx\n    privileged: false`).services.length,
+    1,
+  );
+});
+
+test("repository folder mounts are copied into the image; anonymous volumes kept", () => {
+  const parsed = parse(
+    `services:\n  app:\n    build: ./app\n    volumes: ["./app:/usr/local/app", "/app/node_modules", "./app/../shared:/shared:ro"]`,
+  );
+  assert.deepEqual(parsed.services[0]!.volumes, []);
+  assert.deepEqual(parsed.services[0]!.tmpVolumes, ["/app/node_modules"]);
+  assert.deepEqual(parsed.services[0]!.copies, [
+    { source: "app", target: "/usr/local/app" },
+    { source: "shared", target: "/shared" },
+  ]);
+  refused(
+    `services:\n  app:\n    image: a\n    volumes: ["../secrets:/secrets"]`,
+    /outside the repository/,
+  );
+});
+
+test("services with profiles are skipped, unknown settings noted", () => {
+  const parsed = parse(
+    `services:\n  app:\n    image: nginx\n    ports: ["80"]\n    shm_size: 1g\n  debug:\n    image: busybox\n    profiles: [debug]`,
+  );
+  assert.deepEqual(
+    parsed.services.map((service) => service.name),
+    ["app"],
+  );
+  assert.match(parsed.warnings.join("\n"), /ignoring shm_size/);
+  assert.match(parsed.warnings.join("\n"), /profiles: debug/);
+});
+
+test("choosing the public service", () => {
+  const two = parse(
+    `services:\n  api:\n    image: a\n    ports: ["3000:3000"]\n  web:\n    image: b\n    ports: ["80:80"]`,
+  );
+  assert.throws(
+    () => choosePublicService(two, FILE),
+    /Several services .* publish ports: api, web/,
+  );
+  assert.equal(choosePublicService(two, FILE, "web").name, "web");
+  assert.throws(() => choosePublicService(two, FILE, "nope"), /no service named nope/);
+
+  const none = parse(`services:\n  a:\n    image: a\n  b:\n    image: b`);
+  assert.throws(() => choosePublicService(none, FILE), /None of the services/);
+
+  const single = parse(`services:\n  only:\n    image: a\n    expose: ["5000"]`);
+  assert.equal(choosePublicService(single, FILE).name, "only");
+  assert.equal(single.services[0]!.port, 5000);
+});
+
+test("dependency problems and too many services fail clearly", () => {
+  refused(`services:\n  a:\n    image: a\n    depends_on: [missing]`, /depends on missing/);
+  refused(
+    `services:\n  a:\n    image: a\n    depends_on: [b]\n  b:\n    image: b\n    depends_on:\n      a:\n        condition: service_started`,
+    /circle/,
+  );
+  const many = Array.from({ length: 6 }, (_, i) => `  s${i}:\n    image: x`).join("\n");
+  refused(`services:\n${many}`, /at most 5/);
+  refused(`services: {}`, /no services/);
+  refused(`services:\n  a: [`, /not valid YAML/);
+});
+
+test("env_file, build args and commands", () => {
+  const parsed = parse(
+    `services:\n  app:\n    build:\n      context: ./app\n      dockerfile: docker/Dockerfile.prod\n      args: [VERSION=1, TOKEN]\n      target: runtime\n    env_file: app.env\n    environment: [EXTRA]\n    command: npm run "start prod"\n    entrypoint: ["/bin/sh", "-c"]`,
+    { "app.env": "# comment\nexport A=1\nB='two words'\n" },
+    { TOKEN: "t", EXTRA: "e" },
+  );
+  const app = parsed.services[0]!;
+  assert.deepEqual(app.build, {
+    context: "app",
+    dockerfile: "docker/Dockerfile.prod",
+    args: { VERSION: "1", TOKEN: "t" },
+    target: "runtime",
   });
+  assert.deepEqual(app.env, { A: "1", B: "two words", EXTRA: "e" });
+  assert.deepEqual(app.command, ["npm", "run", "start prod"]);
+  assert.deepEqual(app.entrypoint, ["/bin/sh", "-c"]);
+  refused(
+    `services:\n  app:\n    image: a\n    env_file: missing.env`,
+    /missing.env does not exist/,
+  );
+});
+
+test("small helpers", () => {
+  assert.equal(containerPortOf("127.0.0.1:8080:80/tcp"), 80);
+  assert.equal(containerPortOf("3000-3001"), 3000);
+  assert.equal(containerPortOf({ target: 5000, published: 80 }), 5000);
+  assert.equal(containerPortOf(8080), 8080);
+  assert.deepEqual(splitCommand(`echo 'a b' "c \\"d\\"" e\\ f`), ["echo", "a b", 'c "d"', "e f"]);
+  assert.deepEqual(parseEnvFile('A=1 # note\nB="x=y"\n'), { A: "1", B: "x=y" });
 });

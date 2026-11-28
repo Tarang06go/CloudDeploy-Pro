@@ -1,32 +1,26 @@
 {
   "name": "clouddeploy-pro",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "Cloud-Native Developer Infrastructure Platform",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "build": "turbo run build",
-    "dev": "turbo run dev",
-    "test": "turbo run test",
-    "test:ci": "turbo run test:ci",
-    "typecheck": "turbo run typecheck",
-    "lint": "turbo run lint",
-    "format": "prettier --write \"**/*.{ts,tsx,json,md,yml,yaml}\"",
-    "format:check": "prettier --check \"**/*.{ts,tsx,json,md,yml,yaml}\"",
-    "db:migrate": "turbo run db:migrate",
-    "db:studio": "turbo run db:studio",
-    "clean": "turbo run clean && rm -rf node_modules .turbo",
-    "prepare": "husky install"
+    "build:packages": "pnpm --filter \"./packages/*\" -r run build",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm run build:packages && pnpm -r run typecheck",
+    "test": "pnpm run build:packages && pnpm -r run test",
+    "db:migrate": "pnpm --filter @cloud-platform/platform migrate",
+    "dev:web": "pnpm --filter @cloud-platform/web dev",
+    "dev:api": "pnpm --filter @cloud-platform/api dev",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "husky": "^9.0.0",
-    "prettier": "^3.0.0",
-    "turbo": "^2.0.0",
-    "typescript": "^5.5.0"
-  },
-  "engines": {
-    "node": ">=22.0.0",
-    "pnpm": ">=9.0.0"
-  },
-  "packageManager": "pnpm@9.0.0"
+    "typescript": "~5.9.3",
+    "prettier": "^3.5.0",
+    "tsx": "^4.19.0"
+  }
 }

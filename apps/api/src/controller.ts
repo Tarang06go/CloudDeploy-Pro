@@ -17,16 +17,24 @@ import {
 
 export interface ControllerOptions {
   intervalMs: number;
+  /** How long a build (clone + docker build) may take. */
   buildTimeoutMs: number;
+  /** How long a started app gets to pass its health check. */
   healthTimeoutMs: number;
+  /** Upper bound for the deploy step, including pulling the image. */
   deployTimeoutMs: number;
+  /** How often build output is saved while a build runs. */
   logFlushMs?: number;
+  /** Stop apps without network traffic for this long; 0 turns auto-stop off. */
   idleTimeoutMs?: number;
+  /** How often a running app's traffic is sampled. */
   activityIntervalMs?: number;
+  /** Least time between attempts to start an app that should run but does not. */
   restartBackoffMs?: number;
   now?: () => number;
 }
 
+/** Restarts a compose app's public service may have while it waits for its dependencies. */
 const COMPOSE_RESTARTS_ALLOWED = 5;
 
 interface RunningBuild {
@@ -35,16 +43,37 @@ interface RunningBuild {
   done: Promise<void>;
 }
 
+/**
+ * The deployment controller. Instead of a queue, it repeatedly compares the
+ * desired state in the database with what is actually running, and takes the
+ * next step for each project. Every step is safe to repeat, so a crash or
+ * restart simply continues from the state recorded in the database.
+ *
+ *   pending   -> building    repository sources: clone, find the Dockerfile, build
+ *   pending   -> deploying   image sources: nothing to build
+ *   building  -> deploying   build finished; image, commit and port recorded
+ *   deploying -> live        container started and answering its health check
+ *   any       -> failed      with a reason the user can act on
+ *
+ * Builds run in the background (they take minutes); a build interrupted by a
+ * restart is started again. When a new deployment fails, the previous live
+ * version is started again so the URL keeps working.
+ */
 export class DeploymentController {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> | undefined;
+  /** Projects with a step in progress, so slow steps never overlap. */
   private readonly busy = new Set<string>();
+  /** Builds in progress, by deployment ID. */
   private readonly builds = new Map<string, RunningBuild>();
+  /** Last traffic sample per running project, for auto-stop. */
   private readonly activity = new Map<
     string,
     { bytes: number; checkedAt: number; activeAt: number }
   >();
+  /** Last attempt to start a project's app again, so failures are not retried every tick. */
   private readonly restartAttempts = new Map<string, number>();
+  /** Whether this instance held the controller lock on the last tick. */
   private leader = false;
   private readonly now: () => number;
 
@@ -68,6 +97,7 @@ export class DeploymentController {
     this.timer = setTimeout(loop, 0);
   }
 
+  /** Stop scheduling ticks, interrupt builds (they restart on the next start) and wait. */
   async stop(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -76,11 +106,17 @@ export class DeploymentController {
     await this.repository.unlockController().catch(() => {});
   }
 
+  /** Resolve once every build started so far has finished (for tests). */
   async idle(): Promise<void> {
     await Promise.all([...this.builds.values()].map((build) => build.done));
   }
 
+  /**
+   * One pass over all outstanding work. Steps for different projects run in
+   * parallel; a failing project never blocks the others.
+   */
   async tick(): Promise<void> {
+    // Only one API instance acts; the others wait to take over.
     let leader = false;
     try {
       leader = await this.repository.tryLockController();
@@ -138,6 +174,7 @@ export class DeploymentController {
     switch (deployment.status) {
       case "pending":
         if (deployment.rollbackOf) {
+          // A rollback reuses an earlier image: nothing to build.
           if (await this.repository.transition(deployment.id, "pending", "deploying")) {
             log.info(
               { rollbackOf: deployment.rollbackOf, image: deployment.imageRef },
@@ -166,6 +203,10 @@ export class DeploymentController {
         return;
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Building
+  // ---------------------------------------------------------------------------
 
   private startBuild(project: ProjectRecord, deployment: DeploymentRecord, log: Logger): void {
     if (project.source.type !== "repo") return;
@@ -245,6 +286,7 @@ export class DeploymentController {
           const minutes = Math.round(this.options.buildTimeoutMs / 60_000);
           await fail(`The build did not finish within ${minutes} min.`);
         } else if (abort.signal.aborted) {
+          // Deleted or shutting down: a remaining deployment is rebuilt later.
           log.info("build interrupted");
         } else if (error instanceof DeployError) {
           await fail(error.reason);
@@ -262,6 +304,10 @@ export class DeploymentController {
     this.builds.set(deployment.id, { projectId: project.id, abort, done: run() });
   }
 
+  // ---------------------------------------------------------------------------
+  // Deploying
+  // ---------------------------------------------------------------------------
+
   private appSpec(project: ProjectRecord, deployment: DeploymentRecord): AppSpec {
     const containerPort = deployment.containerPort ?? project.containerPort!;
     return {
@@ -269,6 +315,9 @@ export class DeploymentController {
       deploymentId: deployment.id,
       image: deployment.imageRef!,
       containerPort,
+      // Apps that read $PORT listen where the platform expects; a user's PORT wins.
+      // Compose apps get their environment from the compose file instead (the
+      // project's variables fill in its ${VAR} references).
       env: deployment.compose ? {} : { [PORT_ENV_VAR]: String(containerPort), ...project.env },
       publicPort: project.assignedPort,
       pull: project.source.type === "image",
@@ -284,6 +333,7 @@ export class DeploymentController {
     const spec = this.appSpec(project, deployment);
 
     const fail = async (reason: string) => {
+      // Only remove the container if it runs this (broken) version.
       const state = await this.runtime.inspect(project.id);
       if (state.state !== "missing" && state.deploymentId === deployment.id) {
         await this.runtime.remove(project.id);
@@ -317,6 +367,8 @@ export class DeploymentController {
       return;
     }
 
+    // A compose app's service may restart a few times while the services it
+    // depends on (a database, say) start up.
     const crashLimit = deployment.compose ? COMPOSE_RESTARTS_ALLOWED : 0;
     if (
       state.state === "exited" ||
@@ -346,6 +398,7 @@ export class DeploymentController {
       }
     }
 
+    // Count from the container's start, so a slow image pull does not use up the time.
     const startedAt = state.startedAt?.getTime() ?? deployStart;
     if (this.now() - startedAt > this.options.healthTimeoutMs) {
       const seconds = Math.round(this.options.healthTimeoutMs / 1000);
@@ -355,6 +408,15 @@ export class DeploymentController {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Keeping live apps in their desired state
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Make a live project's containers match its desired state: stop a stopped
+   * project, start (or recreate) a running one whose app is not running, and
+   * stop running apps that have been idle for too long.
+   */
   private async reconcile(project: ProjectRecord, live: DeploymentRecord): Promise<void> {
     const log = this.logger.child({ projectId: project.id, deploymentId: live.id });
     const state = await this.runtime.inspect(project.id);
@@ -385,6 +447,7 @@ export class DeploymentController {
     if (state.state === "running") await this.checkIdle(project, log);
   }
 
+  /** Sample the app's traffic and stop it once it has been idle for too long. */
   private async checkIdle(project: ProjectRecord, log: Logger): Promise<void> {
     const idleTimeoutMs = this.options.idleTimeoutMs ?? 0;
     if (idleTimeoutMs <= 0) return;
@@ -413,6 +476,7 @@ export class DeploymentController {
     }
   }
 
+  /** After a failed deployment, start the version that was live before it. */
   private async restorePrevious(
     project: ProjectRecord,
     failed: DeploymentRecord,
@@ -431,17 +495,22 @@ export class DeploymentController {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Deleting
+  // ---------------------------------------------------------------------------
+
   private async removeProject(project: ProjectRecord): Promise<void> {
     for (const build of this.builds.values()) {
       if (build.projectId === project.id) build.abort.abort();
     }
     const deployments = await this.repository.listDeployments(project.id, 1_000);
+    // Images built for the project; pulled images (postgres, redis…) stay.
     const images = deployments.flatMap((deployment) =>
       deployment.compose
         ? deployment.compose.services.filter((s) => !s.pull).map((s) => s.image)
         : project.source.type === "repo" && deployment.imageRef
-        ? [deployment.imageRef]
-        : [],
+          ? [deployment.imageRef]
+          : [],
     );
     await this.runtime.remove(project.id);
     await this.runtime.removeData(project.id);

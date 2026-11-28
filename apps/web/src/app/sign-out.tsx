@@ -1,24 +1,29 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { getSession, logout } from "@/lib/api";
 
-export default function SignOut() {
-  const router = useRouter();
+/** "Sign out" in the corner, shown only when login is on and the user is signed in. */
+export function SignOut() {
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    fetch("/api/auth/logout", { method: "POST", credentials: "include" })
-      .then(() => router.push("/"))
-      .catch(() => router.push("/"));
-  }, [router]);
+    getSession()
+      .then((session) => setVisible(session.required && session.signedIn))
+      .catch(() => setVisible(false));
+  }, []);
 
+  if (!visible) return null;
   return (
-    <main className="shell">
-      <section className="hero">
-        <div className="card" style={{ textAlign: "center" }}>
-          <p>Signing out…</p>
-        </div>
-      </section>
-    </main>
+    <button
+      type="button"
+      className="button-quiet sign-out"
+      onClick={async () => {
+        await logout().catch(() => undefined);
+        window.location.assign("/login");
+      }}
+    >
+      Sign out
+    </button>
   );
 }

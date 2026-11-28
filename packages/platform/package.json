@@ -1,44 +1,38 @@
 {
   "name": "@cloud-platform/platform",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
+  "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.js"
+      "default": "./dist/index.js"
     },
-    "./migrations": {
-      "types": "./dist/migrations.d.ts",
-      "import": "./dist/migrations.js",
-      "require": "./dist/migrations.js"
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
+  },
+  "bin": {
+    "cloud-platform-migrate": "./dist/migrate-cli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "dev": "tsc -p tsconfig.json --watch",
-    "test": "vitest run",
-    "test:ci": "vitest run --coverage",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src --ext .ts",
-    "clean": "rm -rf dist",
-    "db:migrate": "node dist/migrate-cli.js",
-    "db:studio": "node dist/studio-cli.js"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate": "node --env-file-if-exists=../../.env.host dist/migrate-cli.js",
+    "test": "node --test \"dist/**/*.test.js\""
   },
   "dependencies": {
     "@cloud-platform/contracts": "workspace:*",
-    "pg": "^8.12.0",
-    "pino": "^9.0.0",
-    "pino-pretty": "^11.0.0"
+    "pg": "^8.13.0",
+    "pino": "^9.6.0",
+    "zod": "^3.24.0"
   },
   "devDependencies": {
-    "@cloud-platform/tsconfig": "workspace:*",
-    "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",
-    "typescript": "^5.5.0",
-    "vitest": "^2.0.0",
-    "@vitest/coverage-v8": "^2.0.0"
+    "@types/node": "^22.0.0",
+    "typescript": "~5.9.3"
   }
 }

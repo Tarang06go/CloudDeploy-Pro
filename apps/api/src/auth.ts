@@ -1,95 +1,110 @@
-import { createLogger } from "@cloud-platform/platform";
-import { config, SESSION_SECRET, ADMIN_PASSWORD, SECURE_COOKIES } from "./config.js";
-import type { Request, Response, NextFunction } from "express";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import express, { type RequestHandler, type Router } from "express";
 
-const logger = createLogger("auth");
-
-const SESSION_COOKIE = "cp_session";
-
-export interface SessionData {
-  userId: string;
-  createdAt: number;
+/**
+ * Single-admin login. The password comes from configuration; a signed,
+ * HTTP-only cookie keeps the session. Without a password, login is off
+ * (local development).
+ */
+export interface AuthOptions {
+  password: string;
+  /** Signs session cookies. Random per process when not given. */
+  secret?: string;
+  /** Mark the cookie Secure (served over HTTPS). */
+  secureCookie: boolean;
+  sessionHours?: number;
+  /** Failed attempts allowed per address per window. */
+  maxFailures?: number;
+  windowMs?: number;
 }
 
-const sessions = new Map<string, SessionData>();
+export const SESSION_COOKIE = "cp_session";
+const PUBLIC_PATHS = ["/health/live", "/health/ready", "/auth/login", "/auth/session"];
 
-export function createSession(userId: string): string {
-  const sessionId = crypto.randomUUID();
-  sessions.set(sessionId, { userId, createdAt: Date.now() });
-  return sessionId;
+const digest = (value: string) => createHash("sha256").update(value).digest();
+const sameSecret = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
+
+function readCookie(header: string | undefined, name: string): string | null {
+  for (const part of header?.split(";") ?? []) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
 }
 
-export function getSession(sessionId: string): SessionData | undefined {
-  return sessions.get(sessionId);
-}
+export function createAuth(options: AuthOptions): { router: Router; guard: RequestHandler } {
+  const secret = options.secret || randomBytes(32).toString("hex");
+  const sessionMs = (options.sessionHours ?? 12) * 3_600_000;
+  const maxFailures = options.maxFailures ?? 5;
+  const windowMs = options.windowMs ?? 15 * 60_000;
+  const failures = new Map<string, { count: number; until: number }>();
 
-export function deleteSession(sessionId: string): void {
-  sessions.delete(sessionId);
-}
+  const sign = (expires: number) =>
+    `${expires}.${createHmac("sha256", secret).update(String(expires)).digest("base64url")}`;
+  const valid = (token: string | null) => {
+    if (!token) return false;
+    const [expires] = token.split(".");
+    return Number(expires) > Date.now() && sameSecret(token, sign(Number(expires)));
+  };
+  const signedIn = (cookieHeader: string | undefined) =>
+    !options.password || valid(readCookie(cookieHeader, SESSION_COOKIE));
+  const cookie = (value: string, maxAgeMs: number) =>
+    [
+      `${SESSION_COOKIE}=${value}`,
+      "Path=/",
+      "HttpOnly",
+      "SameSite=Strict",
+      `Max-Age=${Math.floor(maxAgeMs / 1000)}`,
+      ...(options.secureCookie ? ["Secure"] : []),
+    ].join("; ");
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  if (!ADMIN_PASSWORD) {
-    // Auth disabled in development
-    (req as any).user = { id: "local-dev" };
-    return next();
-  }
+  const router = express.Router();
 
-  const sessionId = req.cookies?.[SESSION_COOKIE];
-  if (!sessionId) {
-    res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Authentication required" } });
-    return;
-  }
-
-  const session = getSession(sessionId);
-  if (!session) {
-    res.clearCookie(SESSION_COOKIE);
-    res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Invalid or expired session" } });
-    return;
-  }
-
-  (req as any).user = { id: session.userId };
-  next();
-}
-
-export function loginHandler(req: Request, res: Response): void {
-  if (!ADMIN_PASSWORD) {
-    res.status(400).json({ error: { code: "INVALID_INPUT", message: "Login not configured" } });
-    return;
-  }
-
-  const { password } = req.body;
-  if (password !== ADMIN_PASSWORD) {
-    logger.warn({ ip: req.ip }, "Failed login attempt");
-    res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Invalid password" } });
-    return;
-  }
-
-  const sessionId = createSession("admin");
-  res.cookie(SESSION_COOKIE, sessionId, {
-    httpOnly: true,
-    secure: SECURE_COOKIES,
-    sameSite: "lax",
-    maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
-    path: "/",
+  router.get("/auth/session", (request, response) => {
+    response.json({
+      required: Boolean(options.password),
+      signedIn: signedIn(request.headers.cookie),
+    });
   });
 
-  logger.info({ ip: req.ip }, "User logged in");
-  res.json({ success: true });
-}
+  router.post("/auth/login", (request, response) => {
+    const address = request.ip ?? "unknown";
+    const now = Date.now();
+    const entry = failures.get(address);
+    if (entry && entry.until > now && entry.count >= maxFailures) {
+      response.status(429).json({
+        error: { code: "TOO_MANY_ATTEMPTS", message: "Too many attempts. Try again later." },
+      });
+      return;
+    }
+    const password: unknown = request.body?.password;
+    if (
+      !options.password ||
+      typeof password !== "string" ||
+      !sameSecret(password, options.password)
+    ) {
+      const fresh = !entry || entry.until <= now;
+      failures.set(address, {
+        count: fresh ? 1 : entry.count + 1,
+        until: fresh ? now + windowMs : entry.until,
+      });
+      response.status(401).json({ error: { code: "UNAUTHORIZED", message: "Wrong password." } });
+      return;
+    }
+    failures.delete(address);
+    response.setHeader("set-cookie", cookie(sign(now + sessionMs), sessionMs));
+    response.json({ required: true, signedIn: true });
+  });
 
-export function logoutHandler(req: Request, res: Response): void {
-  const sessionId = req.cookies?.[SESSION_COOKIE];
-  if (sessionId) deleteSession(sessionId);
-  res.clearCookie(SESSION_COOKIE, { path: "/" });
-  res.json({ success: true });
-}
+  router.post("/auth/logout", (_request, response) => {
+    response.setHeader("set-cookie", cookie("", 0));
+    response.json({ required: Boolean(options.password), signedIn: false });
+  });
 
-export function sessionHandler(req: Request, res: Response): void {
-  const sessionId = req.cookies?.[SESSION_COOKIE];
-  const session = sessionId ? getSession(sessionId) : undefined;
-  if (session) {
-    res.json({ authenticated: true, userId: session.userId });
-  } else {
-    res.json({ authenticated: false });
-  }
+  const guard: RequestHandler = (request, response, next) => {
+    if (PUBLIC_PATHS.includes(request.path) || signedIn(request.headers.cookie)) return next();
+    response.status(401).json({ error: { code: "UNAUTHORIZED", message: "Sign in first." } });
+  };
+
+  return { router, guard };
 }

@@ -22,16 +22,12 @@ x-database-env: &database-env
 services:
   postgres:
     image: docker.io/library/postgres:17-alpine
-    # Local database. Skipped when USE_SUPABASE=yes: the profile name is then
-    # non-empty and never activated. Empty or unset USE_SUPABASE means an empty
-    # profile, which Compose treats as "always start".
-    profiles: ["${USE_SUPABASE:+skip-local-postgres}"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
       POSTGRES_DB: ${POSTGRES_DB:-clouddeploy_pro}
     ports:
-      - "${POSTGRES_HOST_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -85,7 +81,7 @@ services:
     volumes:
       - ${HOST_CONTAINER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     ports:
-      - "${API_PORT:-3001}:3001"
+      - "127.0.0.1:${API_PORT:-3001}:3001"
     networks: [default, apps]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -111,7 +107,7 @@ services:
         # Inlined into the browser bundle, so it must be reachable from the host browser.
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:3001}
     ports:
-      - "${WEB_PORT:-3000}:3000"
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
     depends_on:
       api: { condition: service_healthy }
     restart: unless-stopped

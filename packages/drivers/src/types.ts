@@ -1,4 +1,10 @@
-import type { ComposePlan, ServiceSpec, VolumeMount } from "@cloud-platform/contracts";
+/**
+ * Drivers hide where apps run. The deployment controller only talks to these
+ * interfaces; there is a local implementation (Docker or Podman on the same
+ * machine) and, later, a cloud one.
+ */
+
+import type { ComposePlan } from "@cloud-platform/contracts";
 
 export type { ComposePlan, ServiceSpec, VolumeMount } from "@cloud-platform/contracts";
 

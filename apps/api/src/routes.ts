@@ -2,6 +2,12 @@ import { appName, serviceContainerName } from "@cloud-platform/drivers";
 import type { ProjectRepository, ProjectWithLatest } from "@cloud-platform/platform";
 import express, { type Router } from "express";
 
+/**
+ * Host-name routing for the reverse proxy (deploy/aws/Caddyfile):
+ * <project>.<domain> goes to the app, <service>.<project>.<domain> to a compose
+ * service that publishes ports. Caddy asks /routes/check before getting a
+ * certificate for a name, and /routes/resolve (forward_auth) for each request.
+ */
 export const ROUTE_PATHS = ["/routes/check", "/routes/resolve"];
 export const UPSTREAM_HEADER = "x-cp-upstream";
 const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -9,6 +15,7 @@ const CACHE_MS = 3_000;
 
 type Target = { upstream: string; running: boolean };
 
+/** Compose services of the live deployment that get their own URL. */
 export function routedServices(entry: ProjectWithLatest): Array<{ name: string; port: number }> {
   const plan = entry.live?.compose;
   if (!plan) return [];
@@ -60,23 +67,23 @@ export function createRoutes(repository: ProjectRepository, domain: string): Rou
 
   const router = express.Router();
 
-  router.get("/routes/check", async (req, res) => {
-    const target = await lookup(String(req.query.domain ?? ""));
-    res.status(target ? 200 : 404).end();
+  router.get("/routes/check", async (request, response) => {
+    const target = await lookup(String(request.query.domain ?? ""));
+    response.status(target ? 200 : 404).end();
   });
 
-  router.get("/routes/resolve", async (req, res) => {
-    const target = await lookup(req.header("x-forwarded-host") ?? req.header("host"));
+  router.get("/routes/resolve", async (request, response) => {
+    const target = await lookup(request.header("x-forwarded-host") ?? request.header("host"));
     if (!target) {
-      res.status(404).type("text").send("No app is deployed at this address.\n");
+      response.status(404).type("text").send("No app is deployed at this address.\n");
       return;
     }
     if (!target.running) {
-      res.status(503).type("text").send("This app is stopped. Start it from the dashboard.\n");
+      response.status(503).type("text").send("This app is stopped. Start it from the dashboard.\n");
       return;
     }
-    res.setHeader(UPSTREAM_HEADER, target.upstream);
-    res.status(200).end();
+    response.setHeader(UPSTREAM_HEADER, target.upstream);
+    response.status(200).end();
   });
 
   return router;

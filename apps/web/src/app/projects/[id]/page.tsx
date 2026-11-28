@@ -1,521 +1,437 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import type { BuildLogResponse, DeploymentView, ProjectView } from "@cloud-platform/contracts";
 import {
-  type ProjectView,
-  type DeploymentView,
-  type JobView,
-  isSettling,
+  deleteProject,
   describeSource,
-} from "@cloud-platform/contracts";
-import { apiBaseUrl, getProject, listDeployments, getBuildLog, getRuntimeLogs, redeploy, rollback, setDesiredState, deleteProject, submitJob, listJobs, updateProject } from "@/lib/api";
-import { StatusPill } from "../status-pill";
+  getBuildLog,
+  getProject,
+  isSettling,
+  listDeployments,
+  redeployProject,
+  rollbackProject,
+  startProject,
+  stopProject,
+} from "@/lib/api";
+import { StatusPill } from "../../status-pill";
+import { RuntimeLogs } from "./runtime-logs";
+import { SettingsForm } from "./settings-form";
 
 const POLL_MS = 2_000;
 
-export default function ProjectPage() {
-  const params = useParams();
-  const router = useRouter();
-  const projectId = params.id as string;
+function formatTime(value: string | null | undefined): string {
+  return value ? new Date(value).toLocaleString() : "—";
+}
 
+function duration(from: string | null, to: string | null): string | null {
+  if (!from || !to) return null;
+  const seconds = Math.round((Date.parse(to) - Date.parse(from)) / 1000);
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+const shortSha = (sha: string | null) => (sha ? sha.slice(0, 7) : "—");
+
+export default function ProjectPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const [project, setProject] = useState<ProjectView | null>(null);
   const [deployments, setDeployments] = useState<DeploymentView[]>([]);
-  const [jobs, setJobs] = useState<JobView[]>([]);
-  const [activeTab, setActiveTab] = useState<"overview" | "deployments" | "logs" | "settings" | "jobs">("overview");
-  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [buildLog, setBuildLog] = useState<BuildLogResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [buildLog, setBuildLog] = useState<{ deploymentId: string; log: string } | null>(null);
-  const [runtimeLog, setRuntimeLog] = useState<{ service: string | null; log: string; services: string[] } | null>(null);
-  const [selectedDeployment, setSelectedDeployment] = useState<DeploymentView | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const logRef = useRef<HTMLPreElement>(null);
 
-  // Settings form state
-  const [settings, setSettings] = useState({
-    containerPort: "",
-    healthCheckPath: "/",
-    env: "",
-  });
-  const [saving, setSaving] = useState(false);
-
-  // Job form state
-  const [jobHandler, setJobHandler] = useState<"image_resize" | "image_compress" | "thumbnail" | "format_convert">("image_resize");
-  const [jobParams, setJobParams] = useState("{}");
-  const [jobFile, setJobFile] = useState<File | null>(null);
-  const [submittingJob, setSubmittingJob] = useState(false);
-
-  async function loadProject() {
+  const refresh = useCallback(async () => {
     try {
-      const data = await getProject(projectId);
-      setProject(data);
-      setSettings({
-        containerPort: data.containerPort?.toString() ?? "",
-        healthCheckPath: data.healthCheckPath,
-        env: Object.entries(data.env).map(([k, v]) => `${k}=${v}`).join("\n"),
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load project");
+      const [latestProject, history] = await Promise.all([getProject(id), listDeployments(id)]);
+      setProject(latestProject);
+      setDeployments(history);
+      setError(null);
+    } catch (refreshError) {
+      const message =
+        refreshError instanceof Error ? refreshError.message : "Could not load the project.";
+      // Once a deleted project's record is gone, go back to the list.
+      if (deleting && /No project exists/.test(message)) {
+        router.push("/");
+        return;
+      }
+      setError(message);
     }
-  }
+  }, [id, deleting, router]);
 
-  async function loadDeployments() {
-    try {
-      const data = await listDeployments(projectId);
-      setDeployments(data);
-    } catch (err) {
-      console.error("Failed to load deployments", err);
-    }
-  }
-
-  async function loadJobs() {
-    try {
-      const data = await listJobs(projectId);
-      setJobs(data.jobs);
-    } catch (err) {
-      console.error("Failed to load jobs", err);
-    }
-  }
-
-  async function refresh() {
-    await Promise.all([loadProject(), loadDeployments(), loadJobs()]);
-    setLoading(false);
-  }
+  const settling = project ? isSettling(project.status) : true;
 
   useEffect(() => {
-    refresh();
+    void refresh();
+    if (!settling) return;
     const timer = window.setInterval(refresh, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [projectId]);
+  }, [refresh, settling]);
 
-  const handleStart = () => setDesiredState(projectId, "running", null).then(refresh);
-  const handleStop = () => setDesiredState(projectId, "stopped", "user").then(refresh);
-  const handleRedeploy = () => redeploy(projectId).then(refresh);
-  const handleRollback = (deploymentId: string) => rollback(projectId, { deploymentId }).then(refresh);
-  const handleDelete = async () => {
-    if (confirm("Delete this project? This will stop the app and remove all its data.")) {
-      await deleteProject(projectId);
-      router.push("/");
-    }
-  };
+  // The build log shown: the one picked in the history, or the latest deployment's.
+  const shownDeploymentId = selected ?? project?.latestDeployment?.id ?? null;
+  const shownDeployment = deployments.find((deployment) => deployment.id === shownDeploymentId);
+  const logIsLive = shownDeployment ? isSettling(shownDeployment.status) : false;
+  const isRepo = project?.source.type === "repo";
 
-  const handleViewBuildLog = async (deployment: DeploymentView) => {
-    setSelectedDeployment(deployment);
-    try {
-      const log = await getBuildLog(deployment.id);
-      setBuildLog({ deploymentId: deployment.id, log: log.log });
-    } catch (err) {
-      setBuildLog({ deploymentId: deployment.id, log: "Failed to load build log" });
-    }
-  };
-
-  const handleViewRuntimeLog = async (service: string | null) => {
-    if (!project) return;
-    try {
-      const log = await getRuntimeLogs(projectId, service, 200);
-      setRuntimeLog({ service: log.service, log: log.log, services: log.services });
-    } catch (err) {
-      setRuntimeLog({ service, log: "Failed to load runtime log", services: [] });
-    }
-  };
-
-  const handleSettingsSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const env: Record<string, string> = {};
-      for (const line of settings.env.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("#")) continue;
-        const eq = trimmed.indexOf("=");
-        if (eq > 0) env[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1);
+  useEffect(() => {
+    if (!shownDeploymentId || !isRepo) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const log = await getBuildLog(shownDeploymentId);
+        if (!cancelled) setBuildLog(log);
+      } catch {
+        // The log is optional; status polling reports real errors.
       }
-      await updateProject(projectId, {
-        containerPort: settings.containerPort ? Number(settings.containerPort) : null,
-        healthCheckPath: settings.healthCheckPath,
-        env,
-      });
-      await refresh();
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to save settings");
-    } finally {
-      setSaving(false);
-    }
-  };
+    };
+    void load();
+    if (!logIsLive) return () => void (cancelled = true);
+    const timer = window.setInterval(load, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [shownDeploymentId, logIsLive, isRepo]);
 
-  const handleJobSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!jobFile) return alert("Please select a file");
-    setSubmittingJob(true);
+  // Keep the newest build output in view.
+  useEffect(() => {
+    if (logRef.current && logIsLive) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [buildLog, logIsLive]);
+
+  /** Run an action, then show its effect (or its error). */
+  async function act(action: () => Promise<unknown>, fallback: string) {
+    setBusy(true);
     try {
-      const params = JSON.parse(jobParams || "{}");
-      const formData = new FormData();
-      formData.append("file", jobFile);
-      // In a real implementation, this would use the presigned URL from submitJob
-      // For now, we'll show a placeholder
-      alert("Job submission requires presigned URL flow. This is a placeholder.");
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to submit job");
+      await action();
+      await refresh();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : fallback);
     } finally {
-      setSubmittingJob(false);
+      setBusy(false);
     }
-  };
-
-  if (loading) {
-    return (
-      <main className="shell">
-        <section className="hero">
-          <div className="card" style={{ textAlign: "center" }}>
-            <div className="status-pill status-pending" style={{ margin: "0 auto" }}>Loading…</div>
-          </div>
-        </section>
-      </main>
-    );
   }
 
-  if (error || !project) {
-    return (
-      <main className="shell">
-        <section className="hero">
-          <div className="card">
-            <h2>Project not found</h2>
-            <p className="muted">{error ?? "Unknown error"}</p>
-            <Link href="/" style={{ marginTop: "1rem", display: "inline-block" }}>
-              ← Back to dashboard
-            </Link>
-          </div>
-        </section>
-      </main>
-    );
+  const onRedeploy = () =>
+    act(async () => {
+      await redeployProject(id);
+      setSelected(null);
+    }, "Could not start a deployment.");
+
+  const onRollback = (deploymentId: string) =>
+    act(async () => {
+      await rollbackProject(id, deploymentId);
+      setSelected(null);
+    }, "Could not roll back.");
+
+  async function onDelete() {
+    setDeleting(true);
+    try {
+      await deleteProject(id);
+      await refresh();
+    } catch (deleteError) {
+      setDeleting(false);
+      setError(
+        deleteError instanceof Error ? deleteError.message : "Could not delete the project.",
+      );
+    }
   }
 
-  const liveDeployment = project.liveDeployment;
-  const latestDeployment = project.latestDeployment;
+  const latest = project?.latestDeployment;
+  const live = project?.liveDeployment;
+  const envEntries = project ? Object.entries(project.env) : [];
+  const inProgress = latest ? isSettling(latest.status) : false;
+  const stopped = project?.status === "stopped";
 
   return (
     <main className="shell">
       <section className="hero">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1.5rem" }}>
-          <div>
-            <Link href="/" className="muted" style={{ fontSize: "0.875rem" }}>
-              ← Dashboard
-            </Link>
-            <h1 style={{ marginTop: "0.5rem", fontSize: "1.75rem" }}>{project.name}</h1>
-            <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginTop: "0.5rem" }}>
+        <Link href="/" className="back">
+          ← All projects
+        </Link>
+
+        {error && <p className="error">{error}</p>}
+        {!project && !error && <p className="muted">Loading…</p>}
+
+        {project && (
+          <>
+            <div className="detail-heading">
+              <h1>{project.name}</h1>
               <StatusPill status={project.status} />
-              <span className="muted mono">{describeSource(project.source)}</span>
-              <span className="muted">Port: {project.assignedPort}</span>
             </div>
-          </div>
-          <div style={{ display: "flex", gap: "0.5rem" }}>
-            {project.desiredState === "running" ? (
-              <button onClick={handleStop} style={{ background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca" }}>
-                Stop
-              </button>
-            ) : (
-              <button onClick={handleStart} style={{ background: "#dcfce7", color: "#166534", border: "1px solid #bbf7d0" }}>
-                Start
-              </button>
-            )}
-            <button onClick={handleRedeploy} disabled={isSettling(project.status)}>Redeploy</button>
-            <button onClick={handleDelete} style={{ background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca" }}>
-              Delete
-            </button>
-          </div>
-        </div>
 
-        {liveDeployment && (
-          <div className="card" style={{ marginBottom: "1.5rem" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div>
-                <p className="muted" style={{ marginBottom: "0.25rem" }}>Live URL</p>
-                <a href={project.url} target="_blank" rel="noreferrer" className="url" style={{ fontSize: "1.125rem" }}>
-                  {project.url.replace(/^https?:\/\//, "")} ↗
+            <div className="card detail">
+              <p className="eyebrow">URL</p>
+              {live && !stopped ? (
+                <a href={project.url} target="_blank" rel="noreferrer" className="big-url">
+                  {project.url} ↗
                 </a>
-              </div>
-              {project.serviceUrls && Object.keys(project.serviceUrls).length > 0 && (
-                <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-                  {Object.entries(project.serviceUrls).map(([name, url]) => (
-                    <a key={name} href={url} target="_blank" rel="noreferrer" className="url" style={{ fontSize: "0.875rem" }}>
-                      {name}: {url.replace(/^https?:\/\//, "")} ↗
-                    </a>
-                  ))}
-                </div>
+              ) : (
+                <p className="big-url muted">{project.url}</p>
               )}
-            </div>
-          </div>
-        )}
-
-        <div className="tabs-container">
-          {[
-            { id: "overview", label: "Overview" },
-            { id: "deployments", label: "Deployments" },
-            { id: "logs", label: "Logs" },
-            { id: "settings", label: "Settings" },
-            { id: "jobs", label: "Jobs" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              className={`tab-btn ${activeTab === tab.id ? "active" : ""}`}
-              onClick={() => setActiveTab(tab.id as any)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {activeTab === "overview" && (
-          <div className="card">
-            <div className="metrics-grid">
-              <div className="metric-card">
-                <div className="metric-label">Status</div>
-                <div className="metric-value">
-                  <StatusPill status={project.status} />
-                </div>
-              </div>
-              <div className="metric-card">
-                <div className="metric-label">Desired State</div>
-                <div className="metric-value">{project.desiredState}</div>
-              </div>
-              <div className="metric-card">
-                <div className="metric-label">Assigned Port</div>
-                <div className="metric-value">{project.assignedPort}</div>
-              </div>
-              <div className="metric-card">
-                <div className="metric-label">Created</div>
-                <div className="metric-value" style={{ fontSize: "1rem" }}>{new Date(project.createdAt).toLocaleDateString()}</div>
-              </div>
-            </div>
-
-            <div style={{ marginTop: "1.5rem" }}>
-              <h3 style={{ marginBottom: "0.75rem" }}>Latest Deployment</h3>
-              {latestDeployment ? (
-                <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "center" }}>
-                  <StatusPill status={latestDeployment.status} />
-                  <span className="mono">{latestDeployment.id.slice(0, 8)}</span>
-                  {latestDeployment.commitSha && <span className="muted mono">{latestDeployment.commitSha.slice(0, 7)}</span>}
-                  {latestDeployment.imageRef && <span className="muted mono">{latestDeployment.imageRef}</span>}
-                  <button onClick={() => handleViewBuildLog(latestDeployment)} style={{ marginLeft: "auto" }}>
-                    View Build Log
+              {Object.entries(project.serviceUrls ?? {}).map(([service, url]) => (
+                <p key={service} className="service-url">
+                  <span className="muted">{service}</span>{" "}
+                  {live && !stopped ? (
+                    <a href={url} target="_blank" rel="noreferrer" className="url">
+                      {url} ↗
+                    </a>
+                  ) : (
+                    <span className="muted mono">{url}</span>
+                  )}
+                </p>
+              ))}
+              {latest?.status === "building" && (
+                <p className="muted">Building the image from the repository…</p>
+              )}
+              {latest?.status === "deploying" && (
+                <p className="muted">
+                  Starting the container and waiting for it to answer on port{" "}
+                  {latest.containerPort ?? project.containerPort}…
+                </p>
+              )}
+              {latest?.status === "failed" && latest.failureReason && (
+                <p className="error">{latest.failureReason}</p>
+              )}
+              {live && latest && live.id !== latest.id && (
+                <p className="muted">
+                  Still serving the previous version (commit {shortSha(live.commitSha)}, deployed{" "}
+                  {formatTime(live.finishedAt)}).
+                </p>
+              )}
+              {stopped && (
+                <p className="muted">
+                  {project.stopReason === "idle"
+                    ? `Stopped automatically: no traffic since ${formatTime(project.lastActiveAt)}.`
+                    : "Stopped. Its containers and data are kept."}{" "}
+                  Start it to serve the URL again.
+                </p>
+              )}
+              {project.status !== "deleting" && (
+                <div className="actions">
+                  {stopped ? (
+                    <button
+                      onClick={() => act(() => startProject(id), "Could not start the app.")}
+                      disabled={busy}
+                    >
+                      Start
+                    </button>
+                  ) : (
+                    <button onClick={onRedeploy} disabled={busy || inProgress}>
+                      {inProgress
+                        ? "Deploying…"
+                        : isRepo
+                          ? "Redeploy latest commit"
+                          : "Redeploy (pull image again)"}
+                    </button>
+                  )}
+                  {live && !stopped && (
+                    <button
+                      className="button-quiet"
+                      onClick={() => act(() => stopProject(id), "Could not stop the app.")}
+                      disabled={busy || inProgress}
+                    >
+                      Stop
+                    </button>
+                  )}
+                  <button
+                    className="button-quiet"
+                    onClick={() => setEditing((value) => !value)}
+                    disabled={busy}
+                  >
+                    Edit settings
                   </button>
                 </div>
-              ) : (
-                <p className="muted">No deployments yet</p>
               )}
             </div>
 
-            {project.status === "failed" && latestDeployment?.failureReason && (
-              <div className="error" style={{ marginTop: "1rem" }}>
-                <strong>Failure Reason:</strong> {latestDeployment.failureReason}
+            {editing && project.status !== "deleting" && (
+              <div className="card detail">
+                <p className="eyebrow">Settings</p>
+                <p className="muted">Changes apply to the next deployment.</p>
+                <SettingsForm
+                  project={project}
+                  onCancel={() => setEditing(false)}
+                  onSaved={(saved, redeploy) => {
+                    setProject(saved);
+                    setEditing(false);
+                    if (redeploy) void onRedeploy();
+                  }}
+                />
               </div>
             )}
-          </div>
-        )}
 
-        {activeTab === "deployments" && (
-          <div className="card">
-            {deployments.length === 0 ? (
-              <p className="muted">No deployments yet</p>
-            ) : (
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <div className="card detail">
+              <dl>
+                <dt>Source</dt>
+                <dd className="mono">
+                  {project.source.type === "repo" ? (
+                    <a href={project.source.repoUrl} target="_blank" rel="noreferrer">
+                      {describeSource(project.source)}
+                    </a>
+                  ) : (
+                    describeSource(project.source)
+                  )}
+                </dd>
+                {isRepo && (
+                  <>
+                    {latest?.compose ? (
+                      <>
+                        <dt>Compose file</dt>
+                        <dd className="mono">{latest.compose.file}</dd>
+                        <dt>Services</dt>
+                        <dd className="mono">
+                          {latest.compose.services
+                            .map((name) =>
+                              name === latest.compose!.publicService ? `${name} (URL)` : name,
+                            )
+                            .join(", ")}
+                        </dd>
+                      </>
+                    ) : (
+                      <>
+                        <dt>Dockerfile</dt>
+                        <dd className="mono">
+                          {latest?.dockerfilePath ??
+                            (project.source.type === "repo" && project.source.dockerfilePath) ??
+                            "compose file or found automatically"}
+                        </dd>
+                      </>
+                    )}
+                    <dt>Commit</dt>
+                    <dd className="mono">
+                      {shortSha(live?.commitSha ?? latest?.commitSha ?? null)}
+                    </dd>
+                  </>
+                )}
+                <dt>Container port</dt>
+                <dd>
+                  {latest?.containerPort ?? project.containerPort ?? "from EXPOSE"}
+                  {project.containerPort === null && latest?.containerPort
+                    ? latest.compose
+                      ? " (from the compose file)"
+                      : " (from EXPOSE)"
+                    : ""}
+                </dd>
+                <dt>Health check</dt>
+                <dd className="mono">{project.healthCheckPath}</dd>
+                <dt>Environment</dt>
+                <dd>
+                  {envEntries.length === 0 ? (
+                    <span className="muted">none (PORT is set automatically)</span>
+                  ) : (
+                    <ul className="env">
+                      {envEntries.map(([key, value]) => (
+                        <li key={key} className="mono">
+                          {key}={value}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
+              </dl>
+            </div>
+
+            {live && (
+              <RuntimeLogs projectId={id} running={!stopped && project.status !== "deleting"} />
+            )}
+
+            {isRepo && shownDeployment && (
+              <div className="card detail">
+                <div className="log-heading">
+                  <p className="eyebrow">Build log</p>
+                  <span className="muted">
+                    {shortSha(shownDeployment.commitSha)} · {formatTime(shownDeployment.createdAt)}
+                  </span>
+                </div>
+                <pre className="log" ref={logRef}>
+                  {buildLog?.deploymentId === shownDeploymentId && buildLog.log
+                    ? buildLog.log
+                    : shownDeployment.status === "pending"
+                      ? "Waiting for the build to start…"
+                      : "No build output."}
+                </pre>
+              </div>
+            )}
+
+            <div className="card detail">
+              <p className="eyebrow">Deployments</p>
+              <table className="history">
                 <thead>
-                  <tr style={{ textAlign: "left", borderBottom: "1px solid #e2e8f0" }}>
-                    <th style={{ padding: "0.75rem" }}>ID</th>
-                    <th style={{ padding: "0.75rem" }}>Status</th>
-                    <th style={{ padding: "0.75rem" }}>Commit</th>
-                    <th style={{ padding: "0.75rem" }}>Image</th>
-                    <th style={{ padding: "0.75rem" }}>Created</th>
-                    <th style={{ padding: "0.75rem" }}>Actions</th>
+                  <tr>
+                    <th>Started</th>
+                    <th>Status</th>
+                    {isRepo && <th>Commit</th>}
+                    <th>Took</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
                   {deployments.map((deployment) => (
-                    <tr key={deployment.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                      <td style={{ padding: "0.75rem" }} className="mono">{deployment.id.slice(0, 12)}</td>
-                      <td style={{ padding: "0.75rem" }}><StatusPill status={deployment.status} /></td>
-                      <td style={{ padding: "0.75rem" }} className="mono">{deployment.commitSha?.slice(0, 7) ?? "—"}</td>
-                      <td style={{ padding: "0.75rem" }} className="mono">{deployment.imageRef?.slice(0, 40) ?? "—"}</td>
-                      <td style={{ padding: "0.75rem" }} className="muted">{new Date(deployment.createdAt).toLocaleString()}</td>
-                      <td style={{ padding: "0.75rem" }}>
-                        <div style={{ display: "flex", gap: "0.5rem" }}>
-                          <button onClick={() => handleViewBuildLog(deployment)} style={{ fontSize: "0.75rem" }}>Log</button>
-                          {deployment.status === "live" || deployment.status === "superseded" ? (
-                            <button onClick={() => handleRollback(deployment.id)} style={{ fontSize: "0.75rem" }}>Rollback</button>
-                          ) : null}
-                        </div>
+                    <tr
+                      key={deployment.id}
+                      className={deployment.id === shownDeploymentId ? "selected" : undefined}
+                    >
+                      <td>{formatTime(deployment.createdAt)}</td>
+                      <td>
+                        <StatusPill status={deployment.status} />
+                      </td>
+                      {isRepo && <td className="mono">{shortSha(deployment.commitSha)}</td>}
+                      <td>
+                        {duration(deployment.createdAt, deployment.finishedAt) ?? "—"}
+                        {deployment.rollbackOf && <span className="muted"> · rollback</span>}
+                      </td>
+                      <td>
+                        {isRepo && !deployment.rollbackOf && (
+                          <button className="link" onClick={() => setSelected(deployment.id)}>
+                            View log
+                          </button>
+                        )}
+                        {deployment.status === "superseded" && deployment.imageRef && (
+                          <button
+                            className="link"
+                            onClick={() => onRollback(deployment.id)}
+                            disabled={busy || inProgress}
+                          >
+                            Roll back to this
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            )}
-          </div>
-        )}
+            </div>
 
-        {activeTab === "logs" && (
-          <div className="card">
-            {buildLog && (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.5rem" }}>
-                  <h3>Build Log: {selectedDeployment?.id.slice(0, 8)}</h3>
-                  <button onClick={() => setBuildLog(null)}>Close</button>
-                </div>
-                <pre className="logs-container">{buildLog.log}</pre>
-              </>
-            )}
-            {runtimeLog && (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-                  <h3>Runtime Log: {runtimeLog.service ?? "app"}</h3>
-                  <select value={runtimeLog.service ?? ""} onChange={(e) => handleViewRuntimeLog(e.target.value || null)} style={{ marginRight: "1rem" }}>
-                    {runtimeLog.services.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                  <button onClick={() => setRuntimeLog(null)}>Close</button>
-                </div>
-                <pre className="logs-container">{runtimeLog.log}</pre>
-              </>
-            )}
-            {!buildLog && !runtimeLog && (
-              <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-                {deployments.length > 0 && (
-                  <div>
-                    <h4>Build Logs</h4>
-                    {deployments.map((d) => (
-                      <button key={d.id} onClick={() => handleViewBuildLog(d)} style={{ display: "block", marginBottom: "0.25rem", textAlign: "left", padding: "0.5rem", background: "none", border: "1px solid #e2e8f0", borderRadius: "0.25rem", cursor: "pointer" }}>
-                        <span className="mono">{d.id.slice(0, 8)}</span> - <StatusPill status={d.status} />
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {project.liveDeployment && (
-                  <div>
-                    <h4>Runtime Logs</h4>
-                    <button onClick={() => handleViewRuntimeLog(null)} style={{ display: "block", marginBottom: "0.25rem", padding: "0.5rem", background: "none", border: "1px solid #e2e8f0", borderRadius: "0.25rem", cursor: "pointer" }}>
-                      Main app
+            {project.status !== "deleting" && (
+              <div className="danger">
+                {confirmDelete ? (
+                  <>
+                    <span>Remove the app and free its URL?</span>
+                    <button className="button-danger" onClick={onDelete} disabled={deleting}>
+                      Yes, delete
                     </button>
-                    {project.serviceUrls && Object.keys(project.serviceUrls).map((name) => (
-                      <button key={name} onClick={() => handleViewRuntimeLog(name)} style={{ display: "block", marginBottom: "0.25rem", padding: "0.5rem", background: "none", border: "1px solid #e2e8f0", borderRadius: "0.25rem", cursor: "pointer" }}>
-                        {name}
-                      </button>
-                    ))}
-                  </div>
+                    <button className="button-quiet" onClick={() => setConfirmDelete(false)}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button className="button-quiet" onClick={() => setConfirmDelete(true)}>
+                    Delete project
+                  </button>
                 )}
               </div>
             )}
-          </div>
+          </>
         )}
-
-        {activeTab === "settings" && (
-          <form className="card" onSubmit={handleSettingsSubmit}>
-            <div className="grid">
-              <label>
-                Container Port
-                <input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={settings.containerPort}
-                  onChange={(e) => setSettings({ ...settings, containerPort: e.target.value })}
-                  placeholder="auto-detect from EXPOSE"
-                />
-              </label>
-              <label>
-                Health Check Path
-                <input
-                  value={settings.healthCheckPath}
-                  onChange={(e) => setSettings({ ...settings, healthCheckPath: e.target.value })}
-                  placeholder="/"
-                />
-              </label>
-            </div>
-            <label style={{ marginTop: "1rem" }}>
-              Environment Variables <span className="hint">(one KEY=value per line)</span>
-              <textarea
-                rows={5}
-                value={settings.env}
-                onChange={(e) => setSettings({ ...settings, env: e.target.value })}
-                placeholder="GREETING=hello\nLOG_LEVEL=info"
-              />
-            </label>
-            <p className="muted">Changes apply to the next deployment (redeploy, rollback, or start after crash).</p>
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "1rem" }}>
-              <button type="submit" disabled={saving}>
-                {saving ? "Saving…" : "Save Settings"}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {activeTab === "jobs" && (
-          <div className="card">
-            <form onSubmit={handleJobSubmit} style={{ marginBottom: "1.5rem", padding: "1rem", border: "1px solid #e2e8f0", borderRadius: "0.5rem" }}>
-              <h3 style={{ marginBottom: "1rem" }}>Submit Job</h3>
-              <div className="grid">
-                <label>
-                  Handler
-                  <select value={jobHandler} onChange={(e) => setJobHandler(e.target.value as any)}>
-                    <option value="image_resize">Image Resize</option>
-                    <option value="image_compress">Image Compress</option>
-                    <option value="thumbnail">Thumbnail</option>
-                    <option value="format_convert">Format Convert</option>
-                  </select>
-                </label>
-                <label>
-                  Parameters (JSON)
-                  <textarea
-                    rows={3}
-                    value={jobParams}
-                    onChange={(e) => setJobParams(e.target.value)}
-                    placeholder='{"width": 800, "height": 600}'
-                  />
-                </label>
-              </div>
-              <label style={{ marginTop: "1rem" }}>
-                File
-                <input type="file" onChange={(e) => setJobFile(e.target.files?.[0] ?? null)} required />
-              </label>
-              <button type="submit" disabled={submittingJob} style={{ marginTop: "1rem" }}>
-                {submittingJob ? "Submitting…" : "Submit Job"}
-              </button>
-            </form>
-
-            {jobs.length === 0 ? (
-              <p className="muted">No jobs yet</p>
-            ) : (
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead>
-                  <tr style={{ textAlign: "left", borderBottom: "1px solid #e2e8f0" }}>
-                    <th style={{ padding: "0.75rem" }}>ID</th>
-                    <th style={{ padding: "0.75rem" }}>Handler</th>
-                    <th style={{ padding: "0.75rem" }}>Status</th>
-                    <th style={{ padding: "0.75rem" }}>Created</th>
-                    <th style={{ padding: "0.75rem" }}>Result</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {jobs.map((job) => (
-                    <tr key={job.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-                      <td style={{ padding: "0.75rem" }} className="mono">{job.id.slice(0, 12)}</td>
-                      <td style={{ padding: "0.75rem" }}>{job.handler}</td>
-                      <td style={{ padding: "0.75rem" }}>
-                        <StatusPill status={job.status} />
-                      </td>
-                      <td style={{ padding: "0.75rem" }} className="muted">{new Date(job.createdAt).toLocaleString()}</td>
-                      <td style={{ padding: "0.75rem" }}>
-                        {job.output ? "✓ Completed" : job.error ? "✗ Failed" : "⏳ Processing"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
-
       </section>
-
-      <footer>API at {apiBaseUrl || "this site (same origin)"}</footer>
     </main>
   );
 }

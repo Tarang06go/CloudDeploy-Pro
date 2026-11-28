@@ -3,6 +3,10 @@ import { posix } from "node:path";
 import { parse } from "yaml";
 import { DeployError, type ServiceSpec, type VolumeMount } from "./types.js";
 
+/**
+ * Compose files the platform recognises at the repository root, in the order
+ * Docker Compose itself prefers them.
+ */
 export const COMPOSE_FILE_NAMES = [
   "compose.yaml",
   "compose.yml",
@@ -12,33 +16,53 @@ export const COMPOSE_FILE_NAMES = [
 
 export const DEFAULT_MAX_COMPOSE_SERVICES = 5;
 
+/** How a service gets its image: built from the repository, or pulled. */
 export interface ServiceBuild {
+  /** Build context, relative to the repository root ("." for the root). */
   context: string;
+  /** Dockerfile, relative to the build context. */
   dockerfile: string;
   args: Record<string, string>;
   target: string | null;
 }
 
 export interface ParsedService extends Omit<ServiceSpec, "image" | "pull" | "httpPort"> {
+  /** Registry image, fully qualified; null when the service is built. */
   image: string | null;
   build: ServiceBuild | null;
+  /** True if the service publishes a port (`ports:`). */
   publishes: boolean;
+  /** Port the service listens on: the first `ports:` target, else the first `expose:`. */
   port: number | null;
+  /**
+   * Repository folders the service mounts (often its source code in
+   * development setups). The platform cannot mount the clone, so it copies
+   * them into the image instead.
+   */
   copies: Array<{ source: string; target: string }>;
 }
 
 export interface ParsedCompose {
+  /** Services in start order: dependencies first. */
   services: ParsedService[];
+  /** Things in the file the platform ignores, to show in the build log. */
   warnings: string[];
 }
 
 export interface ParseComposeOptions {
+  /** Compose file path, relative to the repository root. */
   file: string;
+  /** Variables for ${VAR}: the project's variables (they win over the repository's .env). */
   env: Record<string, string>;
+  /** Read a file inside the repository (POSIX path from the root); null if it does not exist. */
   readFile: (path: string) => string | null;
   maxServices?: number;
 }
 
+/**
+ * Settings that would give an app power over the machine or other apps. A
+ * compose file using any of them is refused.
+ */
 const REFUSED_SERVICE_KEYS: Record<string, string> = {
   privileged: "runs the container privileged",
   cap_add: "adds kernel capabilities",
@@ -63,6 +87,7 @@ const REFUSED_SERVICE_KEYS: Record<string, string> = {
   configs: "uses configs (not supported)",
 };
 
+/** Settings the platform applies. Everything else is ignored, with a warning. */
 const HANDLED_SERVICE_KEYS = new Set([
   "image",
   "build",
@@ -80,6 +105,7 @@ const HANDLED_SERVICE_KEYS = new Set([
   "profiles",
 ]);
 
+/** Ignored silently: harmless, or replaced by the platform's own choice. */
 const QUIET_SERVICE_KEYS = new Set([
   "container_name",
   "networks",
@@ -121,6 +147,7 @@ const isActive = (value: unknown) =>
   !(Array.isArray(value) && value.length === 0) &&
   !(isMapping(value) && Object.keys(value).length === 0);
 
+/** Variables from a .env file: KEY=VALUE lines, optional quotes and `export`. */
 export function parseEnvFile(content: string): Record<string, string> {
   const result: Record<string, string> = {};
   for (const raw of content.split(/\r?\n/)) {
@@ -137,6 +164,10 @@ export function parseEnvFile(content: string): Record<string, string> {
   return result;
 }
 
+/**
+ * Replace ${VAR}, ${VAR:-default}, ${VAR-default}, ${VAR:?error}, ${VAR:+alt}
+ * and $VAR as Docker Compose does; $$ is a literal $.
+ */
 export function interpolate(value: string, vars: Record<string, string>, where: string): string {
   return value.replace(
     /\$(?:\$|\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g,
@@ -160,7 +191,7 @@ export function interpolate(value: string, vars: Record<string, string>, where: 
           return nonEmpty ? argument : "";
         case "+":
           return set ? argument : "";
-        default:
+        default: // ":?" and "?"
           if (operator === ":?" ? !nonEmpty : !set) {
             throw new DeployError(
               `${where} needs the variable ${name}${argument ? ` (${argument})` : ""}. Add it to the project's environment variables.`,
@@ -183,6 +214,7 @@ function interpolateAll(value: unknown, vars: Record<string, string>, where: str
   return value;
 }
 
+/** Split a command string like a POSIX shell does (quotes and backslashes). */
 export function splitCommand(command: string): string[] {
   const words: string[] = [];
   let current = "";
@@ -214,11 +246,21 @@ export function splitCommand(command: string): string[] {
   return words;
 }
 
+/** A path inside the repository, or null if it leaves it. */
+function insideRepo(path: string): string | null {
+  const normalized = posix.normalize(path).replace(/\/+$/, "") || ".";
+  if (normalized === ".." || normalized.startsWith("../") || posix.isAbsolute(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
 function toPort(value: unknown): number | null {
   const number = Number(String(value).split("-")[0]);
   return Number.isInteger(number) && number >= 1 && number <= 65_535 ? number : null;
 }
 
+/** The container side of a `ports:` entry: "80", "8080:80", "127.0.0.1:8080:80/tcp", {target: 80}. */
 export function containerPortOf(entry: unknown): number | null {
   if (isMapping(entry)) return toPort(entry.target);
   const text = String(entry).split("/")[0]!;
@@ -255,9 +297,16 @@ function restartPolicy(value: unknown): ServiceSpec["restart"] {
   if (text === "no" || text === "false") return "no";
   if (text === "always") return "always";
   if (text.startsWith("on-failure")) return "on-failure";
+  // Unset: keep the app running, like the platform's single-container apps.
   return "unless-stopped";
 }
 
+/**
+ * Read a compose file and turn it into services the platform can run, or fail
+ * with a reason the user can act on. Only named volumes are allowed; settings
+ * that reach into the host (privileged, host folders, host network, devices…)
+ * are refused.
+ */
 export function parseCompose(text: string, options: ParseComposeOptions): ParsedCompose {
   const { file } = options;
   const directory = posix.dirname(file);
@@ -277,10 +326,12 @@ export function parseCompose(text: string, options: ParseComposeOptions): Parsed
     if (isActive(document[key])) throw new DeployError(`${file}: ${reason}.`);
   }
 
+  // Variables: the repository's .env next to the compose file, then the project's.
   const dotEnvPath = directory === "." ? ".env" : `${directory}/.env`;
   const dotEnv = options.readFile(dotEnvPath);
   const vars = { ...(dotEnv ? parseEnvFile(dotEnv) : {}), ...options.env };
 
+  // Top-level volumes: only plain named volumes managed by the platform.
   const declaredVolumes = isMapping(document.volumes) ? document.volumes : {};
   for (const [name, definition] of Object.entries(declaredVolumes)) {
     if (!VOLUME_NAME_PATTERN.test(name)) {
@@ -302,6 +353,7 @@ export function parseCompose(text: string, options: ParseComposeOptions): Parsed
     }
     if (!isMapping(raw)) throw new DeployError(`${where} must be a mapping.`);
     if (isActive(raw.profiles)) {
+      // Docker Compose does not start services with profiles by default either.
       skipped.push(name);
       continue;
     }
@@ -350,6 +402,7 @@ function parseService(
 ): ParsedService {
   const { where, directory, vars, options, warnings } = context;
 
+  // Image or build.
   let build: ServiceBuild | null = null;
   let image: string | null = null;
   if (service.build !== undefined && service.build !== null) {
@@ -392,13 +445,14 @@ function parseService(
     throw new DeployError(`${where} needs an image or a build section.`);
   }
 
+  // Environment: env_file first, then environment, as in Docker Compose.
   const env: Record<string, string> = {};
   const envFiles =
     service.env_file === undefined || service.env_file === null
       ? []
       : Array.isArray(service.env_file)
-      ? service.env_file
-      : [service.env_file];
+        ? service.env_file
+        : [service.env_file];
   for (const entry of envFiles) {
     const path = String(isMapping(entry) ? entry.path : entry);
     const required = isMapping(entry) ? entry.required !== false : true;
@@ -414,10 +468,13 @@ function parseService(
   for (const [key, value] of Object.entries(
     stringMap(service.environment, `${where}: environment`),
   )) {
+    // A bare name takes its value from the project's variables, like from the shell.
     const resolved = value ?? vars[key];
     if (resolved !== undefined) env[key] = resolved;
   }
 
+  // Volumes: named volumes are kept; repository folders are skipped (the image
+  // already contains the code); host paths are refused.
   const volumes: VolumeMount[] = [];
   const tmpVolumes: string[] = [];
   const copies: Array<{ source: string; target: string }> = [];
@@ -478,6 +535,7 @@ function parseService(
     }
   }
 
+  // Ports.
   const ports = Array.isArray(service.ports) ? service.ports : [];
   const expose = Array.isArray(service.expose) ? service.expose : [];
   const port =
@@ -488,8 +546,8 @@ function parseService(
   const dependsOn = Array.isArray(service.depends_on)
     ? service.depends_on.map(String)
     : isMapping(service.depends_on)
-    ? Object.keys(service.depends_on)
-    : [];
+      ? Object.keys(service.depends_on)
+      : [];
 
   return {
     name,
@@ -510,14 +568,7 @@ function parseService(
   };
 }
 
-function insideRepo(path: string): string | null {
-  const normalized = posix.normalize(path).replace(/\/+$/, "") || ".";
-  if (normalized === ".." || normalized.startsWith("../") || posix.isAbsolute(normalized)) {
-    return null;
-  }
-  return normalized;
-}
-
+/** Dependencies first; fails on unknown dependencies and cycles. */
 function startOrder(services: ParsedService[], file: string): ParsedService[] {
   const byName = new Map(services.map((service) => [service.name, service]));
   const ordered: ParsedService[] = [];
@@ -549,6 +600,10 @@ function startOrder(services: ParsedService[], file: string): ParsedService[] {
   return ordered;
 }
 
+/**
+ * The service that gets the project's URL: the one the user chose, else the
+ * only service that publishes a port, else the only service.
+ */
 export function choosePublicService(
   parsed: ParsedCompose,
   file: string,

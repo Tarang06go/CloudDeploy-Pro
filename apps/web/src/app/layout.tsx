@@ -1,40 +1,19 @@
-import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import type { Metadata } from "next";
 import "./globals.css";
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-  display: "swap",
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
-  display: "swap",
-});
+import { SignOut } from "./sign-out";
 
 export const metadata: Metadata = {
   title: "CloudDeploy Pro",
-  description: "Cloud-Native Developer Infrastructure Platform",
+  description: "Deploy a Docker image and get a URL.",
 };
 
-export const viewport: Viewport = {
-  themeColor: "#0ea5e9",
-};
-
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <head>
-        <link rel="icon" href="/favicon.ico" sizes="any" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-      </head>
-      <body className="shell">{children}</body>
+    <html lang="en">
+      <body>
+        <SignOut />
+        {children}
+      </body>
     </html>
   );
 }

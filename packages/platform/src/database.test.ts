@@ -1,78 +1,76 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import { getPool, closePool, withTransaction, runMigration, setPool } from "./database.js";
-import { resetConfig } from "./config.js";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { databaseEnv, databaseSettingsFrom, parseEnv } from "./config.js";
+import { resolveConnectionString } from "./database.js";
 
-// This test requires a running PostgreSQL database
-// Set TEST_DATABASE_URL to run: postgres://user:pass@localhost:5432/dbname
+test("a separate password is inserted into the URL, percent-encoded", () => {
+  const url = resolveConnectionString(
+    "postgresql://postgres@db.example.supabase.co:5432/postgres",
+    "p@ss:w/rd#1",
+  );
+  const parsed = new URL(url);
+  assert.equal(decodeURIComponent(parsed.password), "p@ss:w/rd#1");
+  assert.equal(parsed.username, "postgres");
+  assert.equal(parsed.hostname, "db.example.supabase.co");
+  assert.equal(parsed.pathname, "/postgres");
+});
 
-const TEST_DB_URL = process.env.TEST_DATABASE_URL;
+test("DATABASE_PASSWORD overrides a password already in the URL", () => {
+  const url = resolveConnectionString("postgres://app:old@localhost:5433/db", "new");
+  assert.equal(new URL(url).password, "new");
+});
 
-if (!TEST_DB_URL) {
-  console.log("Skipping database tests: TEST_DATABASE_URL not set");
-} else {
-  describe("database", () => {
-    beforeAll(() => {
-      resetConfig();
-      process.env.DATABASE_URL = TEST_DB_URL;
-    });
+test("a URL without a separate password is used as is", () => {
+  assert.equal(
+    resolveConnectionString("postgres://app:app@postgres:5432/cloud_platform"),
+    "postgres://app:app@postgres:5432/cloud_platform",
+  );
+});
 
-    afterAll(async () => {
-      await closePool();
-    });
+test("a leftover placeholder password is rejected with a clear message", () => {
+  assert.throws(
+    () =>
+      resolveConnectionString(
+        "postgresql://postgres:[YOUR-DATABASE-PASSWORD]@db.example.supabase.co:5432/postgres",
+      ),
+    /set DATABASE_PASSWORD/,
+  );
+});
 
-    beforeEach(async () => {
-      const pool = getPool();
-      await pool.query("DROP TABLE IF EXISTS test_table CASCADE");
-    });
-
-    it("connects and runs queries", async () => {
-      const pool = getPool();
-      const result = await pool.query("SELECT 1 as num, 'hello' as text");
-      expect(result.rows).toHaveLength(1);
-      expect(result.rows[0].num).toBe(1);
-      expect(result.rows[0].text).toBe("hello");
-    });
-
-    it("runs migrations", async () => {
-      await runMigration(`
-        CREATE TABLE test_table (
-          id SERIAL PRIMARY KEY,
-          name TEXT NOT NULL
-        )
-      `);
-      const pool = getPool();
-      await pool.query("INSERT INTO test_table (name) VALUES ('test')");
-      const result = await pool.query("SELECT * FROM test_table");
-      expect(result.rows).toHaveLength(1);
-      expect(result.rows[0].name).toBe("test");
-    });
-
-    it("supports transactions with rollback", async () => {
-      const pool = getPool();
-      await pool.query("CREATE TABLE test_table (id SERIAL PRIMARY KEY, name TEXT NOT NULL)");
-
-      await expect(
-        withTransaction(async (client) => {
-          await client.query("INSERT INTO test_table (name) VALUES ('tx1')");
-          throw new Error("intentional rollback");
-        }),
-      ).rejects.toThrow("intentional rollback");
-
-      const result = await pool.query("SELECT * FROM test_table");
-      expect(result.rows).toHaveLength(0);
-    });
-
-    it("supports transactions with commit", async () => {
-      const pool = getPool();
-      await pool.query("CREATE TABLE test_table (id SERIAL PRIMARY KEY, name TEXT NOT NULL)");
-
-      await withTransaction(async (client) => {
-        await client.query("INSERT INTO test_table (name) VALUES ('tx2')");
-      });
-
-      const result = await pool.query("SELECT * FROM test_table");
-      expect(result.rows).toHaveLength(1);
-      expect(result.rows[0].name).toBe("tx2");
-    });
+test("database env parsing and defaults", () => {
+  const env = parseEnv(databaseEnv, {
+    DATABASE_URL: "postgres://app@localhost/db",
+    DATABASE_PASSWORD: "",
   });
-}
+  assert.deepEqual(databaseSettingsFrom(env), {
+    url: "postgres://app@localhost/db",
+    password: undefined,
+    ssl: "disable",
+    caFile: undefined,
+    maxConnections: 10,
+  });
+  assert.throws(() =>
+    parseEnv(databaseEnv, { DATABASE_URL: "postgres://x@y/z", DATABASE_SSL: "maybe" }),
+  );
+});
+
+test("USE_SUPABASE accepts only yes or empty", () => {
+  const base = {
+    DATABASE_URL: "postgresql://postgres.ref@aws-1-x.pooler.supabase.com:5432/postgres",
+  };
+  assert.equal(parseEnv(databaseEnv, { ...base, USE_SUPABASE: "yes" }).USE_SUPABASE, "yes");
+  assert.equal(parseEnv(databaseEnv, { ...base, USE_SUPABASE: "" }).USE_SUPABASE, "");
+  assert.equal(parseEnv(databaseEnv, base).USE_SUPABASE, "");
+  assert.throws(
+    () => parseEnv(databaseEnv, { ...base, USE_SUPABASE: "no" }),
+    /must be "yes" or empty/,
+  );
+});
+
+test("USE_SUPABASE=yes refuses the local database URL", () => {
+  const env = parseEnv(databaseEnv, {
+    USE_SUPABASE: "yes",
+    DATABASE_URL: "postgres://app:app@postgres:5432/cloud_platform",
+  });
+  assert.throws(() => databaseSettingsFrom(env), /points at the local database/);
+});

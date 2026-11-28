@@ -1,15 +1,7 @@
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  reactStrictMode: true,
-  transpilePackages: ["@cloud-platform/contracts"],
-  experimental: {
-    optimizePackageImports: ["@cloud-platform/contracts"],
-  },
-  images: {
-    remotePatterns: [
-      { protocol: "https", hostname: "**" },
-    ],
-  },
-};
+import { fileURLToPath } from "node:url";
 
-export default nextConfig;
+export default {
+  reactStrictMode: true,
+  outputFileTracingRoot: fileURLToPath(new URL("../../", import.meta.url)),
+  experimental: { cpus: 2 },
+};

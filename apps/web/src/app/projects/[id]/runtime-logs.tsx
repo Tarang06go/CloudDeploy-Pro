@@ -1,60 +1,64 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { RuntimeLogResponse } from "@cloud-platform/contracts";
 import { getRuntimeLogs } from "@/lib/api";
 
-interface RuntimeLogResponse {
-  projectId: string;
-  service: string | null;
-  services: string[];
-  log: string;
-}
+const REFRESH_MS = 5_000;
 
-export function RuntimeLogs() {
-  const params = useParams();
-  const projectId = params.id as string;
-  const [logs, setLogs] = useState<RuntimeLogResponse | null>(null);
+/** What the running app writes to stdout and stderr, refreshed every few seconds. */
+export function RuntimeLogs({ projectId, running }: { projectId: string; running: boolean }) {
   const [service, setService] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [logs, setLogs] = useState<RuntimeLogResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLPreElement>(null);
 
-  useEffect(() => {
-    loadLogs();
+  const load = useCallback(async () => {
+    try {
+      setLogs(await getRuntimeLogs(projectId, service));
+      setError(null);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load the logs.");
+    }
   }, [projectId, service]);
 
-  async function loadLogs() {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getRuntimeLogs(projectId, service, 500);
-      setLogs(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load logs");
-    } finally {
-      setLoading(false);
-    }
-  }
+  useEffect(() => {
+    void load();
+    if (!running) return;
+    const timer = window.setInterval(load, REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [load, running]);
 
-  if (!logs) return null;
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [logs]);
 
   return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-        <h3>Runtime Logs: {service ?? "app"}</h3>
-        <select value={service ?? ""} onChange={(e) => setService(e.target.value || null)} style={{ padding: "0.25rem 0.5rem" }}>
-          {logs.services.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
+    <div className="card detail">
+      <div className="log-heading">
+        <p className="eyebrow">App logs</p>
+        <span className="muted">
+          {logs && logs.services.length > 0 && (
+            <label className="inline">
+              Service
+              <select
+                value={service ?? logs.service ?? ""}
+                onChange={(event) => setService(event.target.value)}
+              >
+                {logs.services.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </span>
       </div>
-      {loading ? (
-        <div className="logs-container">Loading…</div>
-      ) : error ? (
-        <div className="logs-container" style={{ color: "#f87171" }}>{error}</div>
-      ) : (
-        <pre className="logs-container">{logs.log || "No logs available"}</pre>
-      )}
+      {error && <p className="error">{error}</p>}
+      <pre className="log" ref={ref}>
+        {logs?.log ? logs.log : running ? "No output yet." : "The app is not running."}
+      </pre>
     </div>
   );
 }

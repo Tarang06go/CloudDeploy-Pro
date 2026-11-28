@@ -1,66 +1,82 @@
 import { z } from "zod";
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+/**
+ * Environment-variable fragments. Each process composes the fragments it needs
+ * and validates them once at startup, so misconfiguration fails fast with a
+ * readable message instead of surfacing later as a connection error.
+ */
+export const baseEnv = {
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+};
 
-  // Database
-  DATABASE_URL: z.string().url().default("postgres://app:app@localhost:5432/cloud_platform"),
-  DATABASE_PASSWORD: z.string().optional(),
-  DATABASE_SSL: z.enum(["disable", "require", "allow"]).default("disable"),
-  DATABASE_SSL_CA_FILE: z.string().optional(),
-  DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),
-  USE_SUPABASE: z.string().optional(),
+const optionalString = z
+  .string()
+  .optional()
+  .transform((value) => (value && value.trim() !== "" ? value : undefined));
 
-  // API
-  API_PORT: z.coerce.number().int().positive().default(3001),
-  WEB_ORIGIN: z.string().url().default("http://localhost:3000"),
+export const databaseEnv = {
+  /** Connection URL. Keep the password out of it and set DATABASE_PASSWORD instead. */
+  DATABASE_URL: z.string().min(1),
+  /** Secret; overrides any password in DATABASE_URL. */
+  DATABASE_PASSWORD: optionalString,
+  DATABASE_SSL: z.enum(["disable", "require", "verify-full"]).default("disable"),
+  /** CA certificate (PEM) for DATABASE_SSL=verify-full, e.g. Supabase's or RDS's bundle. */
+  DATABASE_SSL_CA_FILE: optionalString,
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  /**
+   * `yes`: use the hosted database in DATABASE_URL and don't start the local
+   * postgres container. Empty: use the local container. Compose can only test
+   * whether this is set, so any other value is rejected rather than misread.
+   */
+  USE_SUPABASE: z
+    .enum(["", "yes"], {
+      errorMap: () => ({ message: 'must be "yes" or empty (use the local postgres container)' }),
+    })
+    .default(""),
+};
 
-  // Platform driver
-  PLATFORM_DRIVER: z.enum(["local", "aws"]).default("local"),
-
-  // Local driver
-  DOCKER_SOCKET: z.string().default("/var/run/docker.sock"),
-  APP_NETWORK: z.string().default("cloud-platform-apps"),
-  APP_PORT_RANGE: z.string().default("8001-8050"),
-  APP_PUBLIC_HOST: z.string().default("localhost"),
-  APP_DOMAIN: z.string().optional(),
-  APP_PROBE_VIA: z.enum(["network", "host"]).default("network"),
-  APP_PROBE_HOST: z.string().optional(),
-  APP_MEMORY_MB: z.coerce.number().int().positive().default(512),
-  APP_CPUS: z.coerce.number().positive().default(0.5),
-  MAX_PROJECTS: z.coerce.number().int().positive().default(10),
-  DEPLOY_HEALTH_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(120),
-  BUILD_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(900),
-  AUTO_STOP_IDLE_MINUTES: z.coerce.number().int().nonnegative().default(120),
-
-  // Auth
-  ADMIN_PASSWORD: z.string().optional(),
-  SESSION_SECRET: z.string().optional(),
-  SECURE_COOKIES: z.coerce.boolean().default(false),
-
-  // AWS (for AWS driver)
-  AWS_REGION: z.string().optional(),
-  AWS_ACCOUNT_ID: z.string().optional(),
-  PLATFORM_STACK_NAME: z.string().optional(),
-  APPS_S3_BUCKET: z.string().optional(),
-  APPS_SQS_QUEUE_PREFIX: z.string().optional(),
-  APPS_DYNAMODB_TABLE: z.string().optional(),
-  LAMBDA_WORKER_ROLE_ARN: z.string().optional(),
-  LAMBDA_WORKER_FUNCTION: z.string().optional(),
-});
-
-export type Config = z.infer<typeof envSchema>;
-
-let cachedConfig: Config | null = null;
-
-export function getConfig(): Config {
-  if (cachedConfig) return cachedConfig;
-  const parsed = envSchema.parse(process.env);
-  cachedConfig = parsed;
-  return parsed;
+/** Database settings from a parsed environment that includes `databaseEnv`. */
+export function databaseSettingsFrom(env: {
+  USE_SUPABASE?: "" | "yes";
+  DATABASE_URL: string;
+  DATABASE_PASSWORD?: string;
+  DATABASE_SSL: "disable" | "require" | "verify-full";
+  DATABASE_SSL_CA_FILE?: string;
+  DATABASE_POOL_MAX: number;
+}) {
+  if (env.USE_SUPABASE === "yes") {
+    let host = "";
+    try {
+      host = new URL(env.DATABASE_URL).hostname;
+    } catch {
+      // resolveConnectionString reports invalid URLs.
+    }
+    if (host === "postgres" || host === "localhost" || host === "127.0.0.1") {
+      throw new Error(
+        "USE_SUPABASE=yes but DATABASE_URL points at the local database; set it to your Supabase URL",
+      );
+    }
+  }
+  return {
+    url: env.DATABASE_URL,
+    password: env.DATABASE_PASSWORD,
+    ssl: env.DATABASE_SSL,
+    caFile: env.DATABASE_SSL_CA_FILE,
+    maxConnections: env.DATABASE_POOL_MAX,
+  };
 }
 
-export function resetConfig(): void {
-  cachedConfig = null;
+export function parseEnv<T extends z.ZodRawShape>(
+  shape: T,
+  env: NodeJS.ProcessEnv = process.env,
+): z.infer<z.ZodObject<T>> {
+  const result = z.object(shape).safeParse(env);
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => `  - ${issue.path.join(".")}: ${issue.message}`)
+      .join("\n");
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+  return result.data;
 }

@@ -1,25 +1,15 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "lib": ["ES2024"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": ["ES2022"],
     "strict": true,
-    "skipLibCheck": true,
+    "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
-    "allowSyntheticDefaultImports": true,
+    "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
     "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true,
-    "baseUrl": ".",
-    "paths": {
-      "@cloud-platform/contracts": ["packages/contracts/src"],
-      "@cloud-platform/platform": ["packages/platform/src"],
-      "@cloud-platform/drivers": ["packages/drivers/src"],
-      "@cloud-platform/sdk": ["packages/sdk/src"]
-    }
-  },
-  "exclude": ["node_modules", "dist", "build", ".next", ".turbo"]
+    "sourceMap": true
+  }
 }
