@@ -27,3 +27,11 @@ Two consecutive Windows launches returned the same live deployment ID. The publi
 ## Sydney preflight and local regression
 
 AWS authenticated the new profile in ap-southeast-2 and reported an active FREE plan. Regional service reads, five CloudFormation template validations and the EC2 launch dry run succeeded. IAM simulation with Sydney request context allowed the checked regional creation actions. These are preflight checks. Cloud benchmarks and hosted CI remain pending. The Windows launcher, the Edge thumbnail/dashboard check and all 93 local regression tests passed. No workload was provisioned.
+
+## November 29 Sydney rehearsal
+
+The operator confirmed redistribution rights and published the personal repository. A private EC2 host, an S3 deployment ZIP, SQS, Lambda, DynamoDB and CloudWatch ran on the active FREE plan. GitHub Actions assumed its branch-scoped role using the repository's immutable OIDC subject and deployed through SSM. The README records the measured AWS rollout, recovery and thumbnail results separately from local and hosted CI measurements.
+
+GitHub's original signed push received HTTP 202. Replaying the original GitHub-signed payload and GUID through the private API also returned 202. PostgreSQL retained one processed inbox row and one deployment for that SHA. GitHub's separate redelivery attempt through the temporary forwarding hook returned 401.
+
+The pushed SHA became live. All 94 tests passed in the hosted regression run. After testing, the host was terminated and all five stacks and both private buckets were deleted. Sydney inventory returned zero EBS volumes, owned snapshots, allocated addresses, network interfaces, queues, tables, Lambda functions, ECR repositories, event rules and log groups. The temporary GitHub hook and IAM OIDC provider were removed. AWS Budgets reported USD 0.00 gross at teardown. Billing data can post later.
