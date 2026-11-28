@@ -131,6 +131,24 @@ const observer = new IntersectionObserver((entries) =>
   entries.forEach((entry) => {
     if (entry.isIntersecting) {
       entry.target.classList.add('reveal');
+      if (entry.target.classList.contains('evidence') && !reducedMotion.matches) {
+        for (const metric of entry.target.querySelectorAll('strong')) {
+          const number = metric.firstChild;
+          const label = number.textContent;
+          const value = Number(label.replaceAll(',', ''));
+          if (!value || !Number.isFinite(value)) continue;
+          metric.setAttribute('aria-label', metric.textContent);
+          const decimals = label.split('.')[1]?.length || 0;
+          const format = new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+          const start = performance.now();
+          const draw = (now) => {
+            const progress = Math.min(1, Math.max(0, (now - start) / 550));
+            number.textContent = format.format(value * (1 - (1 - progress) ** 3));
+            if (progress < 1) requestAnimationFrame(draw);
+          };
+          requestAnimationFrame(draw);
+        }
+      }
       observer.unobserve(entry.target);
     }
   })

@@ -12,7 +12,7 @@ The GitHub Pages showcase serves static files. Its release replay uses recorded 
 
 ## Run the demo
 
-On Windows, run `.\scripts\up.ps1` from the repository in PowerShell. The launcher uses Ubuntu’s Docker connection, reuses this checkout’s Compose project, and keeps WSL awake. The existing .env stays in place.
+On Windows, run `.\scripts\up.ps1` from the repository in PowerShell, including after a restart. The launcher checks Docker as the default Ubuntu WSL user. If the native engine is unavailable, it starts its systemd service and repairs missing Docker group membership for a group-owned socket. On Docker Desktop installations, enable Ubuntu WSL integration. The launcher reuses this checkout’s Compose project, volumes and existing `.env` and keeps WSL awake. Docker group membership grants administrative access to that engine.
 
 From Linux or Ubuntu WSL with Docker Engine, Compose v2 and Buildx, run:
 
@@ -29,6 +29,8 @@ Open [the private workspace](http://localhost:3000), then [Compute](http://local
 - **Observability and Infrastructure** show sampled container memory, cumulative CPU time, runtime logs, dependency checks and the configured compute region. **Settings** reports session and webhook configuration without exposing secret values.
 
 Use Ctrl+K or ⌘K to jump between sections. The sidebar stores the appearance preference in the current browser.
+
+Select a day on the workspace release chart to inspect deployment counts. On the public site, switch the topology between deployment and compute, step through the recorded release outcomes, or generate a sample entirely in your browser. Animated paths illustrate routing. Runtime health and execution measurements come from the private workspace.
 
 ## Architecture
 

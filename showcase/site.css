@@ -608,11 +608,20 @@ h1 em {
   padding: 8px 12px;
   background: #101b31;
 }
-.traffic-map i {
-  display: block;
-  width: 36px;
-  height: 2px;
-  background: repeating-linear-gradient(90deg, #86b7ff 0 5px, transparent 5px 9px);
+.lane {
+  fill: none;
+  stroke: #40516a;
+  stroke-width: 2;
+}
+.traffic-map:is([data-phase='0'], [data-phase='3']) .green,
+.traffic-map:is([data-phase='1'], [data-phase='2']) .blue,
+.worker-path {
+  stroke: #79ddff;
+  stroke-dasharray: 8 4;
+}
+.queue-map text {
+  fill: #cfbcff;
+  font: 12px var(--mono);
 }
 #traffic-live {
   border-color: #478f9d;
@@ -646,9 +655,9 @@ h1 em {
     stroke-dashoffset: -100;
   }
 }
-@keyframes trace {
+@keyframes route-flow {
   to {
-    background-position: 36px 0;
+    stroke-dashoffset: -24;
   }
 }
 @keyframes surface-in {
@@ -661,8 +670,11 @@ h1 em {
   .packet {
     animation: packet-travel 5s linear infinite;
   }
-  .traffic-map i {
-    animation: trace 1.8s linear infinite;
+  .traffic-map .lane, .worker-path {
+    animation: route-flow 1.4s linear infinite;
+  }
+  .worker-path.delayed {
+    animation-delay: -.7s;
   }
   .reveal {
     animation: surface-in 0.6s ease-out;
