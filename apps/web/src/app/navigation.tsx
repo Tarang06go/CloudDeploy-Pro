@@ -39,12 +39,14 @@ export function Icon({ i }: { i: number }) {
   );
 }
 export function Navigation({ children }: { children: React.ReactNode }) {
-  const path = usePathname(),
+  const path = usePathname().replace(/\/$/, '') || '/',
     router = useRouter(),
     dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState(''),
     [light, setLight] = useState(false),
-    [open, setOpen] = useState(false);
+    [hydrated, setHydrated] = useState(false),
+    [menuPath, setMenuPath] = useState<string | null>(null);
+  const open = menuPath === path;
   const current = path.startsWith('/projects/')
     ? 'Applications'
     : sections.find((s) => sectionUrl(s) === path) || 'Overview';
@@ -54,6 +56,7 @@ export function Navigation({ children }: { children: React.ReactNode }) {
     dialog.current?.showModal();
   }
   useEffect(() => {
+    setHydrated(true);
     const saved = localStorage.getItem('cd-theme') === 'light';
     setLight(saved);
     document.documentElement.dataset.theme = saved ? 'light' : 'dark';
@@ -68,7 +71,7 @@ export function Navigation({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', key);
   }, []);
   useEffect(() => {
-    setOpen(false);
+    setMenuPath(null);
     dialog.current?.close();
   }, [path]);
   if (path === '/login') return <>{children}</>;
@@ -83,7 +86,12 @@ export function Navigation({ children }: { children: React.ReactNode }) {
           </svg>
           kavyr
         </Link>
-        <button className="mobile-nav" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button
+          className="mobile-nav"
+          disabled={!hydrated}
+          aria-expanded={open}
+          onClick={() => setMenuPath(open ? null : path)}
+        >
           Workspace menu
         </button>
         <div className="railbody">
