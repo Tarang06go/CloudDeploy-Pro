@@ -54,7 +54,7 @@ Resources:
         description: Fixed private host adapter
         parameters:
           mode: {type: String, allowedValues: [initialize, probe, guest, admin]}
-          payload: {type: String, allowedPattern: '^[A-Za-z0-9_=-]{1,4096}$'}
+          payload: {type: String, allowedPattern: '^[A-Za-z0-9_=-]+$'}
         mainSteps:
           - action: aws:runShellScript
             name: adapter

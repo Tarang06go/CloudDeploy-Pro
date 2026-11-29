@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[[ ${#2} -le 4096 ]] || { echo 'Payload exceeds command limit' >&2; exit 2; }
 cd /opt/clouddeploy-pro
 case "$1" in
   initialize)
