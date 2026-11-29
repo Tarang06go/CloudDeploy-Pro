@@ -13,7 +13,7 @@ case "$1" in
       # A timed-out SSM client may leave systemd building the same release.
       systemctl start clouddeploy-pro.service >&2
     fi
-    docker build --target medialab -t localhost/clouddeploy-pro-medialab:demo . >&2
+    docker build --build-arg NEXT_PUBLIC_API_BASE_URL=/api --target medialab -t localhost/clouddeploy-pro-medialab:demo . >&2
     image=$(docker image inspect -f '{{.Id}}' localhost/clouddeploy-pro-medialab:demo)
     docker compose exec -T -e TEST_API_URL=http://api:3001 -e DEMO_IMAGE_ID="$image" api node --input-type=module - < scripts/medialab.mjs >&2
     ;;

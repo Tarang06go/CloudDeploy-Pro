@@ -1,4 +1,10 @@
 services:
+  api:
+    build:
+      args: {NEXT_PUBLIC_API_BASE_URL: /api}
+  migrate:
+    build:
+      args: {NEXT_PUBLIC_API_BASE_URL: /api}
   caddy:
     image: caddy:2.10.0-alpine
     restart: unless-stopped
