@@ -10,7 +10,7 @@ The GitHub Pages showcase serves static files. Its release replay uses recorded 
 
 ![Kavyr product showcase](docs/images/showcase.png)
 
-The seven-section dashboard is hosted independently on GitHub Pages. The authenticated environment manager requires a separately approved AWS installation. The public workspace reports a disconnected manager until configuration is available. [Environment manager setup](docs/ENVIRONMENTS.md) · [Operating costs](docs/ON-DEMAND-COSTS.md)
+The seven-section dashboard is hosted independently on GitHub Pages. The Sydney environment manager stays online when workload resources are released. Invited users sign in with MFA. Administrators can launch a timed session, and guests can deploy the approved reference application and process images during that session. [Environment manager setup](docs/ENVIRONMENTS.md) · [Operating costs](docs/ON-DEMAND-COSTS.md)
 
 ## Run the demo
 
@@ -79,11 +79,13 @@ The rollout benchmark restarts the selected stack's executor. Run it on a dispos
 
 ## AWS verification
 
-**Portfolio summary.** Built Kavyr, a Docker deployment controller and distributed image-processing workspace. A private AWS Sydney rehearsal served 1,237 measured requests without an observed error across rollout, failed-candidate protection, rollback and executor recovery. Implemented a separately hosted dashboard and an invite-only, expiring environment controller. Live validation of the new controller is pending.
+**Portfolio summary.** Built Kavyr, a Docker deployment controller and distributed image-processing workspace. A private AWS Sydney rehearsal served 1,237 measured requests without an observed error across rollout, failed-candidate protection, rollback and executor recovery. Implemented a separately hosted dashboard and an invite-only, expiring environment controller. Verified administrator activation, guest deployment and scheduled deletion of the host and worker stacks in Sydney.
 
 The signed GitHub push for [`37ec15a`](https://github.com/Tarang06go/CloudDeploy-Pro/commit/37ec15acca5a3c33354b198dd788a53a698509a1) reached the private controller through a temporary forwarder and SSM tunnel. The live deployment recorded that exact SHA. Edge rendered the authenticated dashboard and generated a 320 × 213 thumbnail in MediaLab. [Cloud browser screenshot](docs/images/aws-medialab.png)
 
 On a private Sydney `t3.small`, the rollout benchmark sampled **1,237 HTTP requests with zero errors** across a healthy release, a deliberately unhealthy candidate, rollback and executor restart. All 897 requests during the failed candidate reached one serving host. Rollback took **11.357 seconds**. The dashboard, API readiness, MediaLab and project identity routes each returned HTTP 200 over verified private HTTPS. Through the MediaLab API, a sample produced a 35,920-byte PNG in **1.786 seconds**, including 137 ms in the worker. [Successful GitHub OIDC deployment](https://github.com/Tarang06go/CloudDeploy-Pro/actions/runs/46178956814)
+
+**On-demand Sydney rehearsal, November 29, 2026.** An administrator launched a 30-minute session from the public dashboard. A guest deployed the reference application and submitted a thumbnail. The worker recorded 137 ms on its first attempt, and the 320 × 213 PNG retrieved from S3 was 35,920 bytes. The guest browser missed the download before expiry. A separate eight-job batch verified signed downloads in **10.723 seconds**, retry on attempt two and duplicate delivery without reprocessing. The scheduler released both workload stacks. [Environment evidence and limitations](docs/ENVIRONMENTS.md)
 
 **Sydney AWS rehearsal.** Eight concurrent sample uploads produced eight verified 320 × 213 PNGs in **11.098 seconds** from the workstation, including S3 upload, SQS delivery, Lambda processing, DynamoDB polling and output download. Withholding one input until the first attempt failed produced a successful SQS retry on attempt two. Two extra messages for a completed job left its timestamp and single attempt unchanged. CloudWatch published completion and duration metrics. The Node.js worker ran from a private S3 ZIP with Linux sharp dependencies. [Reproduction script](deploy/aws/benchmark-worker.mjs)
 

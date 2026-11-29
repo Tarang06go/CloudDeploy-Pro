@@ -79,7 +79,7 @@ export async function finishLogin() {
     exchange = undefined;
   }
 }
-export async function request(path: string, data?: object) {
+export async function request(path: string, data?: object, retries = 0): Promise<any> {
   if (!signedIn()) throw Error('Your session has expired. Sign in again.');
   const response = await fetch(endpoint + path, {
     method: data ? 'POST' : 'GET',
@@ -95,6 +95,21 @@ export async function request(path: string, data?: object) {
     throw Error('Your session has expired. Sign in again.');
   }
   const out = await response.json();
+  // The manager rejects contention before dispatching any command. Retry only
+  // these explicit pre-dispatch responses, never an ambiguous network failure.
+  if (
+    path === '/guest' &&
+    retries < 4 &&
+    ((response.status === 409 &&
+      [
+        'Another operation is in progress. Retry shortly.',
+        'Your previous operation is still running.',
+      ].includes(out.message)) ||
+      (response.status === 429 && out.message === 'Wait before submitting another operation.'))
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 2100 + Math.random() * 300));
+    return request(path, data, retries + 1);
+  }
   if (!response.ok)
     throw Error(out.message || 'The environment manager could not complete the request.');
   return out;

@@ -28,7 +28,13 @@ const notes: Record<string, string> = {
   Settings: 'Workspace identity and access.',
 };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function operation(action: string, input: object = {}) {
+let pendingOperation: Promise<unknown> = Promise.resolve();
+function operation(action: string, input: object = {}) {
+  const next = pendingOperation.then(() => runOperation(action, input));
+  pendingOperation = next.catch(() => undefined);
+  return next;
+}
+async function runOperation(action: string, input: object) {
   const { command } = await request('/guest', { action, input });
   for (let i = 0; i < 40; i++) {
     await wait(2400);
@@ -43,6 +49,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
   const [env, setEnv] = useState<Environment | null>(null),
     [data, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState(''),
+    [statusError, setStatusError] = useState(''),
     [busy, setBusy] = useState(''),
     [minutes, setMinutes] = useState(60),
     [name, setName] = useState('');
@@ -74,14 +81,14 @@ export default function PublicWorkspace({ section }: { section: string }) {
           const state = await request('/environment');
           if (active) {
             setEnv(state);
-            setError('');
+            setStatusError('');
           }
         } else if (active) setEnv(null);
       } catch (e) {
         if (active) {
           setEnv(null);
           setData(null);
-          setError(String(e));
+          setStatusError(String(e));
         }
       }
     }
@@ -152,6 +159,39 @@ export default function PublicWorkspace({ section }: { section: string }) {
       await wait(2200);
       setData(await operation('inspect'));
     });
+  useEffect(() => {
+    if (output) return () => URL.revokeObjectURL(output);
+  }, [output]);
+
+  async function receiveThumbnail(id: string) {
+    for (let i = 0; i < 25; i++) {
+      const job = await operation('job', { id });
+      setMeta(job.status + ' · ' + job.attempts + ' attempts');
+      if (job.status === 'completed') {
+        if (!job.downloadUrl) throw Error('The completed job has no download URL.');
+        const response = await fetch(job.downloadUrl, { credentials: 'omit' });
+        if (!response.ok)
+          throw Error('Could not retrieve the PNG. Reopen the result while the session is active.');
+        const blob = await response.blob();
+        setOutput(URL.createObjectURL(blob));
+        setMeta(
+          job.width +
+            ' × ' +
+            job.height +
+            ' · ' +
+            job.durationMs +
+            ' ms · ' +
+            job.attempts +
+            ' attempt(s)'
+        );
+        return;
+      }
+      if (['failed', 'dead_letter'].includes(job.status))
+        throw Error('Worker reported ' + job.status);
+      await wait(2400);
+    }
+    throw Error('Still processing. Refresh the session to reopen the result.');
+  }
   async function processFile() {
     if (!file) return;
     await perform('Processing thumbnail', async () => {
@@ -176,21 +216,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
           throw Error('Upload failed.');
         await operation('dispatch', { id: job.jobId });
       }
-      for (let i = 0; i < 25; i++) {
-        await wait(2400);
-        const j = await operation('job', { id: job.jobId });
-        setMeta(j.status + ' · ' + j.attempts + ' attempts');
-        if (j.status === 'completed') {
-          setOutput(j.downloadUrl);
-          setMeta(
-            j.width + ' × ' + j.height + ' · ' + j.durationMs + ' ms · ' + j.attempts + ' attempts'
-          );
-          return;
-        }
-        if (['failed', 'dead_letter'].includes(j.status))
-          throw Error('Worker reported ' + j.status);
-      }
-      throw Error('Processing is still pending.');
+      await receiveThumbnail(job.jobId);
     });
   }
   const label = !configured
@@ -211,9 +237,9 @@ export default function PublicWorkspace({ section }: { section: string }) {
           </div>
           <span className="cloud-state">{label}</span>
         </div>
-        {error && (
+        {(error || statusError) && (
           <p role="alert" className="error">
-            {error}
+            {error || statusError}
           </p>
         )}
         <div className="panel">
@@ -424,20 +450,37 @@ export default function PublicWorkspace({ section }: { section: string }) {
                       <button disabled={!file || !!busy} onClick={processFile}>
                         Generate thumbnail
                       </button>
-                      <p role="status">{meta}</p>
-                      <div className="cloud-images">
-                        {preview && <img alt="Original image" src={preview} />}
-                        {output && (
-                          <a href={output}>
-                            <img alt="Processed thumbnail" src={output} />
-                            Download PNG
-                          </a>
-                        )}
-                      </div>
+                      {data.jobs
+                        .filter((job) => job.status === 'completed')
+                        .map((job) => (
+                          <button
+                            key={job.id}
+                            disabled={!!busy}
+                            onClick={() =>
+                              perform('Retrieving thumbnail', () => receiveThumbnail(job.id))
+                            }
+                          >
+                            Open result {job.id.slice(0, 8)}
+                          </button>
+                        ))}
                     </>
                   ) : (
                     <Link href="/applications">Deploy your reference application first</Link>
                   ))}
+              </>
+            )}
+            {section === 'Compute' && signedIn() && (
+              <>
+                <p role="status">{meta}</p>
+                <div className="cloud-images">
+                  {preview && <img alt="Original image" src={preview} />}
+                  {output && (
+                    <a href={output} download="thumbnail.png">
+                      <img alt="Processed thumbnail" src={output} />
+                      Download PNG
+                    </a>
+                  )}
+                </div>
               </>
             )}
           </article>
