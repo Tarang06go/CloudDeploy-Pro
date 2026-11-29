@@ -18,6 +18,61 @@ def launched():
     return transition({"phase":"released"},{"action":"launch","minutes":30,"consent":True},100)
 
 class LifecycleTests(unittest.TestCase):
+    def environment_request(self, body=None, admin=True):
+        claims={"sub":"test","token_use":"access","cognito:groups":"administrators" if admin else "guests"}
+        return c.handler({"routeKey":("POST" if body is not None else "GET")+" /environment",
+            "requestContext":{"authorizer":{"jwt":{"claims":claims}}},"body":json.dumps(body)},None)
+
+    def test_launch_limit_default_permissions_and_validation(self):
+        with patch.object(c.table,"get_item",return_value={}):
+            self.assertEqual(json.loads(self.environment_request()["body"])["dailyLaunchLimit"],5)
+            self.assertNotIn("dailyLaunchLimit",json.loads(self.environment_request(admin=False)["body"]))
+            for value in (None,True,2.5,"4",-1,49):
+                self.assertEqual(self.environment_request({"action":"setDailyLaunchLimit","limit":value})["statusCode"],400)
+            self.assertEqual(self.environment_request({"action":"setDailyLaunchLimit","limit":48},False)["statusCode"],403)
+
+    def test_save_limit_preserves_session_and_counter(self):
+        state=dict(launched(),phase="ready")
+        with patch.object(c.table,"get_item",return_value={"Item":{"data":json.dumps(state)}}), patch.object(c.table,"update_item") as update:
+            for limit in (0,48):
+                response=self.environment_request({"action":"setDailyLaunchLimit","limit":limit})
+                self.assertEqual(json.loads(response["body"]),public_status(state,True,limit))
+                writes=[call.kwargs for call in update.call_args_list]
+                self.assertTrue(all(w["Key"]=={"id":"environment"} for w in writes))
+                self.assertEqual([w["UpdateExpression"] for w in writes],
+                    ["SET lockOwner=:o, lockUntil=:u","SET dailyLaunchLimit=:cap","REMOVE lockOwner, lockUntil"])
+                self.assertEqual(writes[1]["ExpressionAttributeValues"][":cap"],limit)
+                update.reset_mock()
+
+    def test_launch_uses_configured_limit_and_existing_utc_counter(self):
+        body={"action":"launch","minutes":30,"consent":True}
+        class AtCapacity(Exception):
+            pass
+        counts={"launches:0":4}
+        def debit(**kwargs):
+            key=kwargs["Key"]["id"]
+            if key.startswith("launches:"):
+                self.assertEqual(kwargs["ConditionExpression"],"attribute_not_exists(launches) OR launches < :cap")
+                if counts.get(key,0)>=kwargs["ExpressionAttributeValues"][":cap"]:
+                    raise AtCapacity()
+                counts[key]=counts.get(key,0)+1
+        with patch.object(c,"table") as table, patch.object(c.time,"time",return_value=86399) as clock:
+            table.meta.client.exceptions.ConditionalCheckFailedException=AtCapacity
+            table.update_item.side_effect=debit
+            table.get_item.return_value={}
+            self.assertEqual(self.environment_request(body)["statusCode"],200)
+            self.assertEqual(self.environment_request(body)["statusCode"],429)
+            table.get_item.return_value={"Item":{"dailyLaunchLimit":3}}
+            self.assertEqual(self.environment_request(body)["statusCode"],429)
+            table.get_item.return_value={"Item":{"dailyLaunchLimit":6}}
+            self.assertEqual(self.environment_request(body)["statusCode"],200)
+            clock.return_value=86400
+            table.get_item.return_value={"Item":{"dailyLaunchLimit":0}}
+            self.assertEqual(self.environment_request(body)["statusCode"],429)
+            table.get_item.return_value={"Item":{"dailyLaunchLimit":1}}
+            self.assertEqual(self.environment_request(body)["statusCode"],200)
+            self.assertEqual(counts,{"launches:0":6,"launches:1":1})
+
     def test_launch_requires_bounded_session_and_deletion_consent(self):
         for minutes,consent in ((0,True),(121,True),(True,True),(30,False)):
             with self.assertRaises(Rejected):

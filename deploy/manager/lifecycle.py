@@ -1,6 +1,8 @@
 """Desired-state transitions for a single expiring, disposable demo session."""
 from uuid import uuid4
 
+DEFAULT_DAILY_LAUNCH_LIMIT = 5
+
 class Rejected(ValueError):
     pass
 
@@ -28,10 +30,12 @@ def transition(state, body, now):
         return {**state,"goal":"running","phase":"resuming"}
     raise Rejected("Operation is unavailable in this phase.")
 
-def public_status(state, admin):
+def public_status(state, admin, daily_launch_limit=DEFAULT_DAILY_LAUNCH_LIMIT):
     keys = ("phase","expires","checked","detail","health")
     result = {k:state[k] for k in keys if k in state}
     result["role"] = "administrator" if admin else "guest"
+    if admin:
+        result["dailyLaunchLimit"] = daily_launch_limit
     if admin and "session" in state:
         result["session"] = state["session"]
     return result

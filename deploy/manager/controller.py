@@ -9,7 +9,7 @@ import time
 from uuid import uuid4
 import boto3
 from botocore.exceptions import ClientError
-from lifecycle import Rejected, public_status, transition
+from lifecycle import DEFAULT_DAILY_LAUNCH_LIMIT, Rejected, public_status, transition
 
 env = os.environ
 table = boto3.resource("dynamodb").Table(env["TABLE"])
@@ -17,9 +17,10 @@ cf, ssm, ec2, s3 = (boto3.client(s) for s in ("cloudformation","ssm","ec2","s3")
 OWNER = env["ACCOUNT"]
 ORIGIN = "https://tarang06go.github.io"
 
-def read_state():
+def read_environment():
     row = table.get_item(Key={"id":"environment"}, ConsistentRead=True).get("Item", {})
-    return json.loads(row.get("data", '{"phase":"released","goal":"released"}'))
+    state = json.loads(row.get("data", '{"phase":"released","goal":"released"}'))
+    return state, int(row.get("dailyLaunchLimit", DEFAULT_DAILY_LAUNCH_LIMIT))
 
 def stack(name, session):
     try:
@@ -163,10 +164,11 @@ def handler(event, context):
     admin="administrators" in re.findall(r"[A-Za-z0-9_-]+",str(groups))
     route=event.get("routeKey")
     now=int(time.time())
-    if tick and read_state()["phase"]=="released":
+    if tick and read_environment()[0]["phase"]=="released":
         return reply(200,{})
     if not tick and route=="GET /environment":
-        return reply(200,public_status(read_state(),admin))
+        state, limit = read_environment()
+        return reply(200,public_status(state,admin,limit))
     if not tick and route=="POST /environment" and not admin:
         return reply(403,{"message":"Administrator access required."})
     if not tick and route not in ("POST /environment","POST /guest"):
@@ -179,7 +181,7 @@ def handler(event, context):
     except table.meta.client.exceptions.ConditionalCheckFailedException:
         return reply(409,{"message":"Another operation is in progress. Retry shortly."})
     try:
-        s=read_state()
+        s, limit = read_environment()
         try:
             if tick:
                 reconcile(s,now)
@@ -189,16 +191,25 @@ def handler(event, context):
                     raise Rejected("Invalid request.")
                 if route=="POST /guest":
                     return guest(s,claims["sub"],body,now,admin)
+                if body.get("action")=="setDailyLaunchLimit":
+                    limit=body.get("limit")
+                    if type(limit) is not int or not 0 <= limit <= 48:
+                        raise Rejected("Enter a whole number from 0 to 48.")
+                    table.update_item(Key={"id":"environment"},UpdateExpression="SET dailyLaunchLimit=:cap",
+                        ConditionExpression="lockOwner=:o",ExpressionAttributeValues={":o":token,":cap":limit})
+                    return reply(200,public_status(s,admin,limit))
                 proposed=transition(s,body,now)
                 if body.get("action")=="launch":
+                    if limit==0:
+                        return reply(429,{"message":"New cloud launches are disabled."})
                     # Atomic daily quota. Debit before allocating so a crash cannot bypass it.
                     try:
                         table.update_item(Key={"id":"launches:"+str(now//86400)},
                             UpdateExpression="SET expires=:e ADD launches :one",
                             ConditionExpression="attribute_not_exists(launches) OR launches < :cap",
-                            ExpressionAttributeValues={":e":now+172800,":one":1,":cap":2})
+                            ExpressionAttributeValues={":e":now+172800,":one":1,":cap":limit})
                     except table.meta.client.exceptions.ConditionalCheckFailedException:
-                        return reply(429,{"message":"Two launches already requested today."})
+                        return reply(429,{"message":f"The daily limit of {limit} launches has been reached. It resets at 00:00 UTC."})
                 s=proposed
         except (ValueError, KeyError) as exc:
             if not tick:
@@ -214,7 +225,7 @@ def handler(event, context):
             s.pop("health",None)
         table.update_item(Key={"id":"environment"},UpdateExpression="SET #d=:d",ConditionExpression="lockOwner=:o",
             ExpressionAttributeNames={"#d":"data"},ExpressionAttributeValues={":d":json.dumps(s),":o":token})
-        return reply(200,public_status(s,admin))
+        return reply(200,public_status(s,admin,limit))
     finally:
         table.update_item(Key={"id":"environment"},UpdateExpression="REMOVE lockOwner, lockUntil",
             ConditionExpression="lockOwner=:o",ExpressionAttributeValues={":o":token})

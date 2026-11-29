@@ -6,6 +6,7 @@ import { configured, finishLogin, request, signedIn, signIn, signOut } from './c
 type Environment = {
   phase: string;
   role: string;
+  dailyLaunchLimit?: number;
   detail?: string;
   checked?: number;
   expires?: number;
@@ -314,6 +315,38 @@ export default function PublicWorkspace({ section }: { section: string }) {
               Sydney cost estimates
             </a>
             {env?.role === 'administrator' && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const limit = Number(new FormData(event.currentTarget).get('limit'));
+                  void perform('Saving launch limit', async () => {
+                    setEnv(await request('/environment', { action: 'setDailyLaunchLimit', limit }));
+                  });
+                }}
+              >
+                <label>
+                  Daily cloud launch limit (UTC)
+                  <input
+                    key={env.dailyLaunchLimit}
+                    type="number"
+                    name="limit"
+                    min={0}
+                    max={48}
+                    step={1}
+                    required
+                    defaultValue={env.dailyLaunchLimit}
+                  />
+                </label>
+                <p>
+                  Current limit: {env.dailyLaunchLimit ?? 'unavailable'}. Set to 0 to pause new
+                  launches. Changes keep today's launch count.
+                </p>
+                <button disabled={!!busy || env.dailyLaunchLimit === undefined}>
+                  Save launch limit
+                </button>
+              </form>
+            )}
+            {env?.role === 'administrator' && (
               <fieldset disabled={!!busy}>
                 <legend>Environment controls</legend>
                 {env.phase === 'released' ? (
@@ -336,7 +369,10 @@ export default function PublicWorkspace({ section }: { section: string }) {
                       />{' '}
                       Delete session resources and data at expiry
                     </label>
-                    <button disabled={!consent} onClick={() => manage('launch')}>
+                    <button
+                      disabled={!consent || env.dailyLaunchLimit === 0}
+                      onClick={() => manage('launch')}
+                    >
                       Launch Cloud
                     </button>
                   </>
