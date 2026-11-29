@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
   font-family: 'DM Sans', Arial, sans-serif;
-  color: #eef4ff;
-  background: #080d1c;
+  color: #f6f2fa;
+  background: #0c0b10;
 }
 * {
   box-sizing: border-box;
@@ -21,7 +21,7 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #293953;
+  border-bottom: 1px solid #39313e;
 }
 header strong {
   font-size: 24px;
@@ -32,7 +32,7 @@ header span,
 p,
 #jobs {
   font-size: 14px;
-  color: #acbad2;
+  color: #c0b5c8;
 }
 h1 {
   font:
@@ -47,9 +47,9 @@ h1 {
   gap: 24px;
 }
 section {
-  background: #10192b;
+  background: #17151c;
   padding: 22px;
-  border: 1px solid #293953;
+  border: 1px solid #39313e;
   border-radius: 12px;
 }
 .heading {
@@ -68,7 +68,7 @@ h2 {
   display: grid;
   place-items: center;
   overflow: hidden;
-  background: #14213a;
+  background: #211d28;
   border-radius: 6px;
 }
 .preview img {
@@ -79,7 +79,7 @@ h2 {
 .preview.empty {
   border: 1px dashed #b4c0b8;
   font-size: 14px;
-  color: #acbad2;
+  color: #c0b5c8;
 }
 .pick,
 button {
@@ -117,14 +117,14 @@ p {
   min-height: 18px;
 }
 a {
-  color: #9ed6ff;
+  color: #cfb2f4;
 }
 .history {
   margin: 24px 0 45px;
 }
 .text {
   background: none;
-  color: #9ed6ff;
+  color: #cfb2f4;
   border: 0;
   padding: 4px;
   margin: 0;
@@ -135,7 +135,7 @@ ul {
 }
 li {
   padding: 12px 0;
-  border-top: 1px solid #293953;
+  border-top: 1px solid #39313e;
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -177,7 +177,7 @@ li {
   padding: 15px;
 }
 .embedded {
-  background: #10192b;
+  background: #17151c;
 }
 
 body.embedded[data-theme='light'] {
@@ -198,7 +198,7 @@ body.embedded[data-theme='light'] {
 }
 .embedded[data-theme='light'] a,
 .embedded[data-theme='light'] .text {
-  color: #19694c;
+  color: #65419a;
 }
 .embedded .history {
   display: none;
@@ -210,4 +210,25 @@ body.embedded[data-theme='light'] {
 .preview img {
   min-height: 0;
   min-width: 0;
+}
+
+.preview[aria-busy='true'] {
+  position: relative;
+  border-color: #a984da;
+}
+.preview[aria-busy='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: #c0a0ec;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .preview[aria-busy='true']::after {
+    width: 40%;
+    animation: process-pulse 1.6s ease-in-out infinite alternate;
+  }
+  @keyframes process-pulse {
+    to { transform: translateX(150%); }
+  }
 }

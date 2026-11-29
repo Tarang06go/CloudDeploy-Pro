@@ -24,7 +24,7 @@ export default function LoginPage() {
   return (
     <main className="shell">
       <section className="hero login">
-        <p className="eyebrow">Cloud Deploy</p>
+        <p className="eyebrow">kavyr workspace</p>
         <h1>Sign in</h1>
         <form className="card form" onSubmit={onSubmit}>
           <label>

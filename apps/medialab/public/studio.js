@@ -82,6 +82,7 @@ async function initialize() {
   el('run').onclick = async () => {
     el('run').disabled = true;
     el('file').disabled = true;
+    el('output').setAttribute('aria-busy', 'true');
     try {
       el('status').textContent = 'Uploading…';
       const id = await sdk.upload(file, key);
@@ -95,6 +96,7 @@ async function initialize() {
     } catch (e) {
       el('status').textContent = e.message;
     } finally {
+      el('output').setAttribute('aria-busy', 'false');
       el('file').disabled = false;
       el('run').disabled = false;
       await history();

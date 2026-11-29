@@ -47,3 +47,6 @@ temp
 *.sqlite
 *.db
 cloud_native_deployment_audit/
+apps/web/.pages-*/
+showcase/workspace/
+__pycache__/

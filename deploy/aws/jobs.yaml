@@ -1,6 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Private thumbnail storage, queue, state and bounded image processing
 Parameters:
+  ImagesBucketName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^kavyr-demo-[0-9a-f]{16}-[0-9]{12}$'
   WorkerImageUri:
     Type: String
     Default: ''
@@ -21,6 +25,7 @@ Rules:
           - !And [!Equals [!Ref WorkerImageUri, ''], !Not [!Equals [!Ref WorkerZipBucket, '']], !Not [!Equals [!Ref WorkerZipKey, '']]]
         AssertDescription: Supply either an image digest or both ZIP bucket and key.
 Conditions:
+  NamedImages: !Not [!Equals [!Ref ImagesBucketName, '']]
   UseZip: !Equals [!Ref WorkerImageUri, '']
 Resources:
   Images:
@@ -28,6 +33,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
+      BucketName: !If [NamedImages, !Ref ImagesBucketName, !Ref 'AWS::NoValue']
       OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true}
       BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}

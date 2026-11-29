@@ -1,0 +1,161 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Kavyr invited workspace and expiring Sydney rehearsal controller
+Parameters:
+  Assets: {Type: String}
+  Revision: {Type: String, AllowedPattern: '[0-9a-f]{40}'}
+  ProvisionRole:
+    Type: String
+    Description: Dedicated CloudFormation execution role scoped to disposable kavyr-demo stacks
+  LoginPrefix: {Type: String, AllowedPattern: '[a-z0-9-]+'}
+Resources:
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      UserPoolTier: ESSENTIALS
+      MfaConfiguration: 'ON'
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      Policies:
+        PasswordPolicy: {MinimumLength: 14, RequireUppercase: true, RequireLowercase: true, RequireNumbers: true, RequireSymbols: true, TemporaryPasswordValidityDays: 1}
+  Admins:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref Pool, GroupName: administrators}
+  Login:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties: {Domain: !Ref LoginPrefix, UserPoolId: !Ref Pool}
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      CallbackURLs: ['https://tarang06go.github.io/CloudDeploy-Pro/workspace/']
+      LogoutURLs: ['https://tarang06go.github.io/CloudDeploy-Pro/workspace/']
+      AccessTokenValidity: 15
+      IdTokenValidity: 15
+      RefreshTokenValidity: 1
+      TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
+  State:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: id, AttributeType: S}]
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+  HostCommand:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Command
+      Content:
+        schemaVersion: '2.2'
+        description: Fixed private host adapter
+        parameters:
+          mode: {type: String, allowedValues: [initialize, probe, guest, admin]}
+          payload: {type: String, allowedPattern: '^[A-Za-z0-9_=-]{1,4096}$'}
+        mainSteps:
+          - action: aws:runShellScript
+            name: adapter
+            inputs:
+              timeoutSeconds: '900'
+              runCommand: ["bash /opt/clouddeploy-pro/deploy/manager/host.sh '{{ mode }}' '{{ payload }}'"]
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 7}
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      Policies:
+        - PolicyName: reconcile
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: ['logs:CreateLogStream','logs:PutLogEvents'], Resource: !GetAtt Logs.Arn}
+              - {Effect: Allow, Action: ['dynamodb:GetItem','dynamodb:PutItem','dynamodb:UpdateItem'], Resource: !GetAtt State.Arn}
+              - {Effect: Allow, Action: ['cloudformation:DescribeStacks','cloudformation:CreateStack','cloudformation:DeleteStack'], Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/kavyr-demo-*/*'}
+              - {Effect: Allow, Action: 'iam:PassRole', Resource: !Ref ProvisionRole, Condition: {StringEquals: {'iam:PassedToService': cloudformation.amazonaws.com}}}
+              - {Effect: Allow, Action: ['ssm:PutParameter','ssm:DeleteParameter'], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/kavyr-demo-*-host/admin-password'}
+              - {Effect: Allow, Action: 'ssm:SendCommand', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${HostCommand}'}
+              - {Effect: Allow, Action: 'ssm:SendCommand', Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*', Condition: {StringLike: {'ssm:resourceTag/aws:cloudformation:stack-name': 'kavyr-demo-*-host'}}}
+              - {Effect: Allow, Action: ['ec2:StartInstances','ec2:StopInstances'], Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*', Condition: {StringLike: {'ec2:ResourceTag/aws:cloudformation:stack-name': 'kavyr-demo-*-host'}}}
+              - {Effect: Allow, Action: ['ec2:DescribeInstances','ssm:GetCommandInvocation'], Resource: '*'}
+              - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub 'arn:${AWS::Partition}:s3:::${Assets}/${Revision}/*'}
+              - {Effect: Allow, Action: ['s3:ListBucket','s3:DeleteBucket','s3:GetBucketTagging'], Resource: !Sub 'arn:${AWS::Partition}:s3:::kavyr-demo-*-${AWS::AccountId}'}
+              - {Effect: Allow, Action: 's3:DeleteObject', Resource: !Sub 'arn:${AWS::Partition}:s3:::kavyr-demo-*-${AWS::AccountId}/*'}
+  Controller:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: controller.handler
+      MemorySize: 256
+      Timeout: 50
+      Role: !GetAtt Role.Arn
+      Code: {S3Bucket: !Ref Assets, S3Key: !Sub '${Revision}/controller.zip'}
+      LoggingConfig: {LogGroup: !Ref Logs}
+      Environment:
+        Variables:
+          TABLE: !Ref State
+          ACCOUNT: !Ref AWS::AccountId
+          REVISION: !Ref Revision
+          PROVISION_ROLE: !Ref ProvisionRole
+          ASSETS: !Ref Assets
+          ASSET_KEY: !Ref Revision
+          ASSET_URL: !Sub 'https://s3.${AWS::Region}.${AWS::URLSuffix}/${Assets}/${Revision}'
+          HOST_DOCUMENT: !Ref HostCommand
+  Clock:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(1 minute)
+      Targets: [{Id: Tick, Arn: !GetAtt Controller.Arn, Input: '{"task":"reconcile"}'}]
+  ClockInvoke:
+    Type: AWS::Lambda::Permission
+    Properties: {FunctionName: !Ref Controller, Action: 'lambda:InvokeFunction', Principal: events.amazonaws.com, SourceArn: !GetAtt Clock.Arn}
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: ['https://tarang06go.github.io']
+        AllowMethods: [GET, POST]
+        AllowHeaders: [authorization, content-type]
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings: {ThrottlingRateLimit: 4, ThrottlingBurstLimit: 8}
+  Jwt:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref Api
+      Name: invited
+      AuthorizerType: JWT
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration: {Audience: [!Ref Client], Issuer: !GetAtt Pool.ProviderURL}
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: {ApiId: !Ref Api, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt Controller.Arn, PayloadFormatVersion: '2.0'}
+  Status:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: {ApiId: !Ref Api, RouteKey: 'GET /environment', AuthorizationType: JWT, AuthorizerId: !Ref Jwt, Target: !Sub 'integrations/${Integration}'}
+  Change:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: {ApiId: !Ref Api, RouteKey: 'POST /environment', AuthorizationType: JWT, AuthorizerId: !Ref Jwt, Target: !Sub 'integrations/${Integration}'}
+  Guest:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: {ApiId: !Ref Api, RouteKey: 'POST /guest', AuthorizationType: JWT, AuthorizerId: !Ref Jwt, Target: !Sub 'integrations/${Integration}'}
+  ApiInvoke:
+    Type: AWS::Lambda::Permission
+    Properties: {FunctionName: !Ref Controller, Action: 'lambda:InvokeFunction', Principal: apigateway.amazonaws.com, SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/*'}
+Outputs:
+  ManagerApi: {Value: !GetAtt Api.ApiEndpoint}
+  ClientId: {Value: !Ref Client}
+  PoolId: {Value: !Ref Pool}
+  LoginDomain: {Value: !Sub 'https://${LoginPrefix}.auth.${AWS::Region}.amazoncognito.com'}

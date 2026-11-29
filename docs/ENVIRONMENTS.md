@@ -1,0 +1,41 @@
+# Kavyr environments
+
+The public [workspace](https://tarang06go.github.io/CloudDeploy-Pro/workspace/) runs the same Next.js navigation and theme as the local dashboard. GitHub Pages serves all seven routes when the host is stopped. The public build accepts only the configured HTTPS manager and Cognito client. The local operator dashboard continues to use the original API and Docker executor. The recorded Sydney benchmarks predate this management layer.
+
+```mermaid
+flowchart LR
+  Browser --> Pages[GitHub Pages workspace]
+  Browser -->|PKCE and MFA| Pool[Invite-only Cognito pool]
+  Browser -->|Access token| API[HTTP API JWT authorizer]
+  API --> Manager[Manager Lambda]
+  Clock[EventBridge minute tick] --> Manager
+  Manager --> Lease[(DynamoDB lease and quotas)]
+  Manager -->|Pinned templates| CF[CloudFormation]
+  CF --> Host[Private EC2 host]
+  CF --> Jobs[S3 / SQS / Lambda / DynamoDB]
+  Manager -->|Fixed SSM document| Host
+  Host -->|Existing platform API| Jobs
+  Browser -->|Signed upload and result| Images[Private S3 objects]
+```
+
+## Access and operations
+
+Invited guests authenticate with an authorization-code flow and PKCE. Access tokens expire after 15 minutes and remain in memory. A page reload requires sign-in again. Administrators belong to the Cognito `administrators` group. Membership is checked from API Gateway's validated access-token claims. The manager keeps EC2 ingress closed and uses a fixed Systems Manager document to reach the existing API. The dedicated host's administrator password stays on the host.
+
+Infrastructure offers 30-, 60- and 120-minute sessions. Launch requires explicit consent to permanent cleanup at expiry. Only one session may exist, with two launch requests per UTC day. Pause stops EC2 and retains the disk until the original deadline. Queued jobs and scheduled recovery may still execute. Resume preserves that deadline. An immediate release requires the exact session ID. DynamoDB serializes operations and expires interrupted locks. EventBridge reconciles stack progress, bootstrapping and readiness independently of the browser. A ready result requires an authenticated host check covering PostgreSQL, the container engine, MediaLab identity and the jobs API. If reconciliation repeatedly fails, inspect CloudFormation events, the manager's logs and retained session resources. Expiry is a cleanup request and cannot enforce a monetary cap.
+
+Guests deploy one approved local image under an identity derived from their verified subject and the session. The host ignores caller-supplied project names, images and repository URLs. A guest can inspect their own releases, roll back, open their application playground and submit 2 MiB images. Keep invitations bounded. Sessions allow six workload changes per guest, 180 guest command submissions and one outstanding command per guest. The existing platform also bounds total projects and daily thumbnail submissions. Only public signed S3 upload/download URLs cross the boundary. Full operator configuration and logs remain in the private dashboard.
+
+## First installation after spending approval
+
+1. Verify the Sydney FREE plan, service eligibility, AWS credentials and approved spending thresholds. Review [the cost model](ON-DEMAND-COSTS.md). A budget notification is advisory.
+2. Use a clean checkout of a revision already on the personal repository's main branch, with AWS CLI, Linux Docker/Buildx, Bash and Python 3. Set `EXPECTED_ACCOUNT`, `ALERT_EMAIL` and `MONTHLY_USD`. Run `bash deploy/manager/install.sh "install-$EXPECTED_ACCOUNT"` from a shell with the approved `clouddeploy-new` profile. It verifies identity and plan, packages the Linux worker ZIP, creates the budget first, uploads revision-pinned artifacts to private S3, then installs the dedicated provisioning role and controller. Keep the install role separate from the workload role.
+3. Set GitHub Pages repository variables `MANAGER_API`, `LOGIN_DOMAIN` and `LOGIN_CLIENT` to the manager stack's `ManagerApi`, `LoginDomain` and `ClientId` outputs. Rerun **Public showcase**. None of these values is a secret.
+4. Invite approved users using Cognito admin-create-user and verified email delivery. Add only the operator to the `administrators` group. Complete initial password and authenticator enrollment. Verify a guest receives HTTP 403 from POST /environment before accepting visitors.
+5. Rehearse a short session. Observe launch and readiness, deploy the approved app under two separate identities, verify isolation, run a thumbnail, pause and resume, then close the browser ahead of expiry. Confirm both workload stacks, host disk, session bucket and password are gone. Repeat with an interrupted launch. Record AWS evidence only after these checks pass.
+
+## Retiring the manager
+
+First release the workload and verify deletion in Sydney. Removing the manager or its scheduler while a session exists disables reconciliation. Delete the manager stack and its provisioning role stack after release. The revision artifact bucket is retained deliberately. Verify its physical ID and ownership before emptying and deleting it and the assets stack. Remove the budget only if you no longer want its notifications. Clear the three Pages variables and rebuild the public workspace. Check Billing again after usage posts.
+
+The management layer has local contract tests. Its cloud permissions, guest paths, first boot, expiry and deletion still require an approved live rehearsal. The previously validated private AWS/SSM workflow remains documented in [AWS.md](AWS.md).

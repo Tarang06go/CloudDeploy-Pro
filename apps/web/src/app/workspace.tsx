@@ -353,14 +353,14 @@ export default function Workspace({ section }: { section: string }) {
                 />
                 <div className="panel">
                   <div className="paneltitle">
-                    <h2>MediaLab playground</h2>
+                    <h2>Thumbnail playground</h2>
                     <small>Thumbnail worker</small>
                   </div>
                   <JobFlow jobs={jobs.map(({ j }) => j)} partial={partialJobs} />
                   {media ? (
                     <Playground url={media.app.url} />
                   ) : (
-                    <p>Start the MediaLab reference application to submit a sample image.</p>
+                    <p>Start the MediaLab application to enable thumbnail processing.</p>
                   )}
                 </div>
                 <div className="panel">

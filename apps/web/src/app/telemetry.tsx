@@ -16,8 +16,8 @@ export function ReleaseChart({ days }: { days: { label: string; value: number }[
       >
         <defs>
           <linearGradient id="plot-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop stopColor="#618aff" stopOpacity=".46" />
-            <stop offset="1" stopColor="#695dff" stopOpacity=".04" />
+            <stop stopColor="#b391ed" stopOpacity=".46" />
+            <stop offset="1" stopColor="#9561de" stopOpacity=".04" />
           </linearGradient>
         </defs>
         {[25, 57, 90].map((y) => (

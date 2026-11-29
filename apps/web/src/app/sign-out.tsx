@@ -8,6 +8,7 @@ export function SignOut() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_PAGES === '1') return;
     getSession()
       .then((session) => setVisible(session.required && session.signedIn))
       .catch(() => setVisible(false));

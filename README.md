@@ -1,14 +1,16 @@
-# CloudDeploy Pro — Unified Deployment & Compute Platform
+# Kavyr — Infrastructure, on demand.
 
 [![CI](https://github.com/Tarang06go/CloudDeploy-Pro/actions/workflows/ci.yml/badge.svg)](https://github.com/Tarang06go/CloudDeploy-Pro/actions/workflows/ci.yml) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) ![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900?logo=awslambda&logoColor=white)
 
-**Ship reliably. Process asynchronously.** Manage Docker releases, inspect runtime activity and run thumbnail jobs from a private developer workspace.
+**From code to cloud.** Manage Docker releases, inspect runtime activity and run thumbnail jobs from a private developer workspace.
 
-[Explore the public playground](https://tarang06go.github.io/CloudDeploy-Pro/#explorer) · [Watch the local walkthrough](docs/images/demo.gif) · [Private AWS deployment guide](docs/AWS.md)
+[Open dashboard](https://tarang06go.github.io/CloudDeploy-Pro/workspace/) · [Explore the public playground](https://tarang06go.github.io/CloudDeploy-Pro/#explorer) · [Watch the local walkthrough](docs/images/demo.gif) · [Private AWS deployment guide](docs/AWS.md)
 
 The GitHub Pages showcase serves static files. Its release replay uses recorded Sydney measurements, and its sample thumbnail runs entirely in the visitor’s browser. The private workspace uses the configured backend for deployments, health checks and processing.
 
-![CloudDeploy Pro product showcase](docs/images/showcase.png)
+![Kavyr product showcase](docs/images/showcase.png)
+
+The seven-section dashboard is hosted independently on GitHub Pages. The authenticated environment manager requires a separately approved AWS installation. The public workspace reports a disconnected manager until configuration is available. [Environment manager setup](docs/ENVIRONMENTS.md) · [Operating costs](docs/ON-DEMAND-COSTS.md)
 
 ## Run the demo
 
@@ -76,6 +78,8 @@ node scripts/benchmark-jobs.mjs
 The rollout benchmark restarts the selected stack's executor. Run it on a disposable stack. Delete projects using the dashboard to remove managed containers and project volumes. Then use `docker compose -f docker-compose.yaml -f compose.local.yaml down` to stop the platform. PostgreSQL data persists.
 
 ## AWS verification
+
+**Portfolio summary.** Built Kavyr, a Docker deployment controller and distributed image-processing workspace. A private AWS Sydney rehearsal served 1,237 measured requests without an observed error across rollout, failed-candidate protection, rollback and executor recovery. Implemented a separately hosted dashboard and an invite-only, expiring environment controller. Live validation of the new controller is pending.
 
 The signed GitHub push for [`37ec15a`](https://github.com/Tarang06go/CloudDeploy-Pro/commit/37ec15acca5a3c33354b198dd788a53a698509a1) reached the private controller through a temporary forwarder and SSM tunnel. The live deployment recorded that exact SHA. Edge rendered the authenticated dashboard and generated a 320 × 213 thumbnail in MediaLab. [Cloud browser screenshot](docs/images/aws-medialab.png)
 

@@ -24,6 +24,10 @@ Parameters:
     Type: String
     Default: main
     AllowedPattern: '[A-Za-z0-9][A-Za-z0-9._/-]*'
+  Revision:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[0-9a-f]{40}$'
   JobsStackName:
     Type: String
     Default: clouddeploy-jobs
@@ -136,6 +140,7 @@ Resources:
           JOBS_STACK='${JobsStackName}'
           SETTINGS
           git clone --branch ${Branch} ${RepoUrl} /opt/clouddeploy-pro
+          if [ -n '${Revision}' ]; then git -C /opt/clouddeploy-pro checkout --detach '${Revision}'; fi
 
           # Start the platform on every boot: the public IP can change after a stop.
           cat > /etc/systemd/system/clouddeploy-pro.service <<'UNIT'

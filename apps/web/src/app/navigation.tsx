@@ -76,7 +76,12 @@ export function Navigation({ children }: { children: React.ReactNode }) {
     <div className="station">
       <aside className={'rail ' + (open ? 'expanded' : '')}>
         <Link className="brand" href="/">
-          <span className="brandmark">ϟ</span>CloudDeploy <small>PRO</small>
+          <svg aria-hidden="true" width="31" height="28" viewBox="0 0 40 36">
+            <path fill="#b994ff" d="M2 3h9v30H2z" />
+            <path fill="#8854ff" d="M13 16 27 3h12L20 21z" />
+            <path fill="#ebddff" d="m14 21 7-6 17 18H25z" />
+          </svg>
+          kavyr
         </Link>
         <button className="mobile-nav" aria-expanded={open} onClick={() => setOpen(!open)}>
           Workspace menu

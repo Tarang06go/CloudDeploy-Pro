@@ -2,7 +2,7 @@ name: Public showcase
 on:
   push:
     branches: [main]
-    paths: ['showcase/**', 'apps/medialab/public/sample.png', 'docs/images/dashboard.png', '.github/workflows/pages.yml']
+    paths: ['showcase/**', 'apps/web/**', 'apps/medialab/public/sample.png', 'scripts/build-public-workspace.mjs', 'docs/images/dashboard.png', '.github/workflows/pages.yml', 'pnpm-lock.yaml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +24,16 @@ jobs:
         with: {persist-credentials: false}
       - run: cp apps/medialab/public/sample.png showcase/sample.png
       - run: cp docs/images/dashboard.png showcase/workspace.png
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: pnpm}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:packages
+      - run: node scripts/build-public-workspace.mjs
+        env:
+          NEXT_PUBLIC_MANAGER_API: ${{ vars.MANAGER_API }}
+          NEXT_PUBLIC_LOGIN_DOMAIN: ${{ vars.LOGIN_DOMAIN }}
+          NEXT_PUBLIC_LOGIN_CLIENT: ${{ vars.LOGIN_CLIENT }}
       - uses: actions/upload-pages-artifact@v3
         with: {path: showcase}
       - uses: actions/deploy-pages@v4
