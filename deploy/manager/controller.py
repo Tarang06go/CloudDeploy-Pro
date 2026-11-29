@@ -110,7 +110,7 @@ def reconcile(s, now):
                "JobsStackName":jobs,"Revision":env["REVISION"]},ident)
         return
     for obj in (host,workers):
-        if obj and obj["StackStatus"]!="CREATE_COMPLETE":
+        if obj and obj["StackStatus"] not in ("CREATE_COMPLETE","UPDATE_COMPLETE"):
             s["detail"]=obj["StackName"]+" · "+obj["StackStatus"]
             if "FAILED" in obj["StackStatus"] or "ROLLBACK" in obj["StackStatus"]:
                 s["phase"]="failed"

@@ -45,6 +45,13 @@ Resources:
                 Action: ['lambda:CreateFunction','lambda:GetFunction','lambda:GetFunctionConfiguration','lambda:DeleteFunction','lambda:AddPermission','lambda:RemovePermission','lambda:GetPolicy','lambda:TagResource','lambda:ListTags']
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:kavyr-demo-*'
               - Effect: Allow
+                Action: lambda:TagResource
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*'
+                Condition: {StringLike: {'aws:RequestTag/KavyrSession': '????????????????'}}
+              - Effect: Allow
+                Action: lambda:ListTags
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*'
+              - Effect: Allow
                 Action: ['lambda:CreateEventSourceMapping','lambda:DeleteEventSourceMapping']
                 Resource: '*'
                 Condition: {ArnLike: {'lambda:FunctionArn': !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:kavyr-demo-*'}}
