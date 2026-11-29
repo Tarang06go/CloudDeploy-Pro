@@ -87,6 +87,9 @@ Resources:
   LaunchSettings:
     Type: AWS::EC2::LaunchTemplate
     Properties:
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags: [{Key: KavyrHostStack, Value: !Ref 'AWS::StackName'}]
       LaunchTemplateData:
         MetadataOptions: {HttpTokens: required, HttpEndpoint: enabled, HttpPutResponseHopLimit: 1}
         CreditSpecification: {CpuCredits: standard}
