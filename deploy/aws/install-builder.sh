@@ -28,9 +28,9 @@ if [[ ! -e "$base/checkout.ext4" ]]; then
 fi
 grep -qF "$base/checkout.ext4 $scratch " /etc/fstab || echo "$base/checkout.ext4 $scratch ext4 loop,nosuid,nodev,noexec 0 0" >> /etc/fstab
 mountpoint -q "$scratch" || mount "$scratch"
-install -d -o "$name" -g "$name" -m 0700 "$base/home/.config/docker"
-chown "$name:$name" "$base/home/.config"
-printf '{"data-root":"%s","dns":["1.1.1.1"],"log-driver":"local"}\n' "$data" > "$base/home/.config/docker/daemon.json"
+runuser -u "$name" -- mkdir -p "$base/home/.config/docker"
+printf '{"data-root":"%s","dns":["1.1.1.1"],"log-driver":"local"}\n' "$data" |
+  runuser -u "$name" -- sh -c 'umask 077; f=$(mktemp "$HOME/.config/docker/daemon.XXXXXX"); cat > "$f"; mv -f "$f" "$HOME/.config/docker/daemon.json"'
 
 # Attach rules to the outer slirp process UID, outside the builder namespace.
 # Only the system DNS stub is allowed on loopback. Drop metadata, host and VPC traffic.
@@ -47,6 +47,7 @@ loginctl enable-linger "$name"
 systemctl start "user@$uid.service"
 systemctl set-property "user-$uid.slice" MemoryMax=850M MemorySwapMax=1G TasksMax=384 CPUQuota=100%
 as_builder() { runuser -u "$name" -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"; }
+as_builder systemctl --user reset-failed docker.service 2>/dev/null || true
 as_builder dockerd-rootless-setuptool.sh install --force
 as_builder systemctl --user enable --now docker
 as_builder docker --host "unix:///run/user/$uid/docker.sock" info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless'
