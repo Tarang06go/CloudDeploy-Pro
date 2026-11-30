@@ -12,6 +12,12 @@ The GitHub Pages showcase serves static files. Its release replay uses recorded 
 
 The seven-section dashboard is hosted independently on GitHub Pages. The Sydney environment manager stays online when workload resources are released. Invited users sign in with MFA. Administrators can launch a timed session, and guests can deploy the approved reference application and process images during that session. [Environment manager setup](docs/ENVIRONMENTS.md) · [Operating costs](docs/ON-DEMAND-COSTS.md)
 
+## Deploy a repository online
+
+Sign in to the [workspace](https://tarang06go.github.io/CloudDeploy-Pro/workspace/) as an administrator, launch a timed session under Infrastructure and wait for **ready**. In **Applications**, paste a public GitHub repository URL and choose **Deploy repository**. The selected release shows its build log, commit, health and temporary HTTPS link. Guests can deploy only the thumbnail reference client.
+
+Kavyr uses a repository's Compose file or Dockerfile first, then generates a recipe for supported Node, React/Vite, Next.js, Python, Java or static web apps. Build overrides select an application directory, Dockerfile or port. Use the environment editor for runtime configuration and redeploy to apply it. [Supported layouts, isolation and troubleshooting](docs/ENVIRONMENTS.md#repository-applications)
+
 ## Run the demo
 
 On Windows, run `.\scripts\up.ps1` from the repository in PowerShell, including after a restart. The launcher checks Docker as the default Ubuntu WSL user. If the native engine is unavailable, it starts its systemd service and repairs missing Docker group membership for a group-owned socket. On Docker Desktop installations, enable Ubuntu WSL integration. The launcher reuses this checkout’s Compose project, volumes and existing `.env` and keeps WSL awake. Docker group membership grants administrative access to that engine.

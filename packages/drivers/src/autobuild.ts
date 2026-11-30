@@ -15,24 +15,36 @@ async function regularText(path: string) {
     throw new DeployError('Application manifest must be a regular file smaller than 1 MiB.');
   return readFile(path, 'utf8');
 }
-async function recipe(dir: string, files: Set<string>): Promise<Recipe | undefined> {
+async function recipe(
+  dir: string,
+  files: Set<string>,
+  workspace?: { dir: string; files: Set<string> }
+): Promise<Recipe | undefined> {
   if (files.has('package.json')) {
     const pkg = JSON.parse(await regularText(join(dir, 'package.json')));
     const deps = { ...pkg.devDependencies, ...pkg.dependencies },
       scripts = pkg.scripts ?? {};
-    if (pkg.workspaces || files.has('pnpm-workspace.yaml'))
-      throw new DeployError(
-        'Shared JavaScript workspace detected. Supply a root Dockerfile that installs the workspace and builds the target app.'
-      );
-    const install = files.has('pnpm-lock.yaml')
+    if (pkg.workspaces || files.has('pnpm-workspace.yaml')) return;
+    if (
+      !scripts.start &&
+      !scripts.build &&
+      !pkg.main &&
+      !['server.js', 'index.js', 'app.js'].some((x) => files.has(x))
+    )
+      return;
+    const locks = workspace?.files ?? files;
+    const install = locks.has('pnpm-lock.yaml')
       ? 'corepack enable && pnpm install --frozen-lockfile'
-      : files.has('yarn.lock')
+      : locks.has('yarn.lock')
         ? 'corepack enable && yarn install --frozen-lockfile'
-        : files.has('package-lock.json')
+        : locks.has('package-lock.json')
           ? 'npm ci'
           : 'npm install';
     const base =
-      'FROM node:22-bookworm-slim AS build\nWORKDIR /app\nCOPY . .\nRUN ' + install + '\n';
+      'FROM node:22-bookworm-slim AS build\nWORKDIR /app\nCOPY . .\nRUN ' +
+      install +
+      '\n' +
+      (workspace ? 'WORKDIR /app/' + workspace.dir + '\n' : '');
     if (
       (deps.vite || deps['react-scripts']) &&
       scripts.build &&
@@ -47,6 +59,7 @@ async function recipe(dir: string, files: Set<string>): Promise<Recipe | undefin
           'RUN npm run build\n' +
           staticServer +
           'COPY --from=build /app/' +
+          (workspace ? workspace.dir + '/' : '') +
           output +
           "/ /usr/share/nginx/html/\nUSER root\nRUN printf 'server { listen 8080; root /usr/share/nginx/html; location / { try_files $uri $uri/ /index.html; } }' > /etc/nginx/conf.d/default.conf\nUSER 101",
       };
@@ -78,8 +91,10 @@ async function recipe(dir: string, files: Set<string>): Promise<Recipe | undefin
         JSON.stringify(cmd),
     };
   }
-  if (files.has('requirements.txt')) {
-    const requirements = await regularText(join(dir, 'requirements.txt'));
+  if (files.has('requirements.txt') || files.has('pyproject.toml')) {
+    const requirements = await regularText(
+      join(dir, files.has('requirements.txt') ? 'requirements.txt' : 'pyproject.toml')
+    );
     let cmd: string[] | undefined,
       framework = 'Python';
     if (files.has('manage.py')) {
@@ -114,7 +129,8 @@ async function recipe(dir: string, files: Set<string>): Promise<Recipe | undefin
     return {
       framework,
       text:
-        'FROM python:3.12-slim\nWORKDIR /app\nCOPY . .\nRUN pip install --no-cache-dir -r requirements.txt' +
+        'FROM python:3.12-slim\nWORKDIR /app\nCOPY . .\nRUN pip install --no-cache-dir ' +
+        (files.has('requirements.txt') ? '-r requirements.txt' : '.') +
         (new RegExp('^' + server + '\\b', 'im').test(requirements) ? '' : ' ' + server) +
         '\nENV PORT=8000 PYTHONDONTWRITEBYTECODE=1\nUSER 65532\nEXPOSE 8000\nCMD ' +
         JSON.stringify(cmd),
@@ -122,27 +138,50 @@ async function recipe(dir: string, files: Set<string>): Promise<Recipe | undefin
   }
   if (
     files.has('pom.xml') &&
-    (await regularText(join(dir, 'pom.xml'))).includes('spring-boot-maven-plugin')
+    /spring-boot-maven-plugin|<mainClass>/.test(await regularText(join(dir, 'pom.xml')))
   )
     return {
-      framework: 'Spring Boot (Maven)',
+      framework: 'Java executable JAR (Maven)',
       text: 'FROM maven:3.9-eclipse-temurin-21 AS build\nWORKDIR /app\nCOPY . .\nRUN mvn -B -DskipTests package && cp target/*.jar /app/service.jar\nFROM eclipse-temurin:21-jre\nCOPY --from=build /app/service.jar /service.jar\nUSER 65532\nEXPOSE 8080\nCMD ["java","-jar","/service.jar"]',
+    };
+  const gradle = ['build.gradle', 'build.gradle.kts'].find((name) => files.has(name));
+  if (
+    gradle &&
+    files.has('gradlew') &&
+    (await regularText(join(dir, gradle))).includes('org.springframework.boot')
+  )
+    return {
+      framework: 'Spring Boot (Gradle)',
+      text: 'FROM eclipse-temurin:21-jdk AS build\nWORKDIR /app\nCOPY . .\nRUN sh gradlew --no-daemon bootJar && cp build/libs/*.jar /app/service.jar\nFROM eclipse-temurin:21-jre\nCOPY --from=build /app/service.jar /service.jar\nUSER 65532\nEXPOSE 8080\nCMD ["java","-jar","/service.jar"]',
     };
   if (files.has('index.html')) return { framework: 'Static HTML', text: copyStatic };
 }
 export async function generateDockerfile(
   root: string,
   log: (message: string) => void,
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  selectedDir?: string
 ) {
   const found: { dir: string; plan: Recipe }[] = [];
   let visited = 0;
+  const rootFiles = new Set(
+    (await readdir(root, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name)
+  );
+  const shared =
+    rootFiles.has('pnpm-workspace.yaml') ||
+    (rootFiles.has('package.json') &&
+      !!JSON.parse(await regularText(join(root, 'package.json'))).workspaces);
   async function walk(dir: string, depth: number) {
     if (++visited > 500)
       throw new DeployError('Repository scan exceeds 500 directories. Supply a Dockerfile path.');
     const entries = await readdir(join(root, dir), { withFileTypes: true });
     const files = new Set(entries.filter((e) => e.isFile()).map((e) => e.name));
-    const plan = await recipe(join(root, dir), files);
+    if (!/^[A-Za-z0-9._/-]+$/.test(dir)) return;
+    const plan = await recipe(
+      join(root, dir),
+      files,
+      shared && dir !== '.' && files.has('package.json') ? { dir, files: rootFiles } : undefined
+    );
     if (plan) {
       found.push({ dir, plan });
       return;
@@ -157,17 +196,22 @@ export async function generateDockerfile(
       ))
         await walk(posix.join(dir, e.name), depth + 1);
   }
-  await walk('.', 0);
+  if (selectedDir && (selectedDir.startsWith('/') || selectedDir.split('/').includes('..')))
+    throw new DeployError('Invalid application directory.');
+  await walk(selectedDir || '.', 0);
   if (found.length !== 1)
     throw new DeployError(
       found.length
         ? 'Multiple applications found: ' +
             found.map((x) => x.dir).join(', ') +
-            '. Supply a Dockerfile for the intended app and select its path.'
+            '. Select the application directory under Build overrides.'
         : 'No supported web application found. Supply a Dockerfile with a start command and EXPOSE port.'
     );
   const { dir, plan } = found[0]!,
-    path = posix.join(dir, 'Dockerfile.kavyr');
+    path = posix.join(
+      shared && (await readdir(join(root, dir))).includes('package.json') ? '.' : dir,
+      'Dockerfile.kavyr'
+    );
   const appDir = join(root, dir);
   const entries = await readdir(appDir, { withFileTypes: true });
   const required = new Set<string>();
@@ -187,8 +231,11 @@ export async function generateDockerfile(
       'Set these required runtime variables in the project environment and redeploy: ' +
         [...required].join(', ')
     );
-  const existing = entries.some((e) => e.name === '.dockerignore' && e.isFile())
-    ? await regularText(join(appDir, '.dockerignore'))
+  const context = join(root, posix.dirname(path));
+  const existing = (await readdir(context, { withFileTypes: true })).some(
+    (e) => e.name === '.dockerignore' && e.isFile()
+  )
+    ? await regularText(join(context, '.dockerignore'))
     : '';
   await writeFile(
     join(root, path + '.dockerignore'),

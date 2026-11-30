@@ -131,6 +131,7 @@ async function run() {
       const runtime = app.liveDeployment
         ? await api(path + '/logs?tail=30').catch(() => null)
         : null;
+      const usage = app.liveDeployment ? await api(path + '/usage').catch(() => null) : null;
       return {
         id: app.id,
         source: app.source,
@@ -138,7 +139,11 @@ async function run() {
         envKeys: Object.keys(app.env || {}),
         hostname:
           app.liveDeployment && app.source.type === 'repo' ? new URL(app.url).hostname : null,
-        buildLog: build?.log?.slice(-4500),
+        buildLog:
+          build?.log?.length > 4500
+            ? build.log.slice(0, 900) + '\n…\n' + build.log.slice(-3550)
+            : build?.log,
+        usage,
         runtimeLog: runtime?.log?.slice(-1800),
         releases: deployments.slice(0, 8).map(({ id, status, commitSha, failureReason }) => ({
           id,

@@ -238,7 +238,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
           <div>
             <small className="cap">Sydney / public workspace</small>
             <h1>{section === 'Overview' ? 'Workspace overview' : section}</h1>
-            <p className="intro">{notes[section]}</p>
+            <p className="intro">{section==='Applications' && env?.role==='administrator' ? 'Deploy a public GitHub repository and manage its live release.' : notes[section]}</p>
           </div>
           <span className="cloud-state">{label}</span>
         </div>
@@ -413,7 +413,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
                   : section === 'Deployments'
                     ? 'Release timeline'
                     : section === 'Applications'
-                      ? 'Approved applications'
+                      ? env?.role==='administrator' ? 'Applications' : 'Approved applications'
                       : 'Container samples'}
               </h2>
               {ready && (
@@ -426,9 +426,9 @@ export default function PublicWorkspace({ section }: { section: string }) {
               <p>Live {section.toLowerCase()} requires an active, authenticated cloud session.</p>
             ) : (
               <>
+                {env?.role==='administrator' && ['Applications','Deployments','Observability'].includes(section) && <RepositoryDeploy operation={operation} section={section}/>}
                 {section === 'Applications' && (
                   <>
-                    {env?.role==='administrator' && <RepositoryDeploy operation={operation}/>}
                     <p>Thumbnail reference client · approved Docker image</p>
                     <p>{data?.application?.status || 'No application loaded'}</p>
                     <button disabled={!!busy} onClick={() => appAction('deploy')}>

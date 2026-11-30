@@ -10,14 +10,22 @@ type Details = {
   envKeys: string[];
   buildLog?: string;
   runtimeLog?: string;
+  usage?: { memoryBytes: number; cpuNs: number };
   releases: { id: string; status: string; commitSha?: string; failureReason?: string }[];
 };
 const b64 = (value: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(value as ArrayBuffer)));
-export function RepositoryDeploy({ operation }: { operation: Operation }) {
+export function RepositoryDeploy({
+  operation,
+  section = 'Applications',
+}: {
+  operation: Operation;
+  section?: string;
+}) {
   const [url, setUrl] = useState(''),
     [port, setPort] = useState(''),
-    [path, setPath] = useState('');
+    [path, setPath] = useState(''),
+    [directory, setDirectory] = useState('');
   const [detail, setDetail] = useState<Details | null>(null),
     [apps, setApps] = useState<{ id: string; name: string }[]>([]);
   const [env, setEnv] = useState(''),
@@ -109,48 +117,65 @@ export function RepositoryDeploy({ operation }: { operation: Operation }) {
   return (
     <fieldset className="panel" disabled={!!busy}>
       <legend>Repository deployments</legend>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run('Submitting deployment', async () => {
-            const d = await operation('deployRepo', {
-              url,
-              port: port ? Number(port) : undefined,
-              dockerfilePath: path || undefined,
+      {section === 'Applications' && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run('Submitting deployment', async () => {
+              const d = await operation('deployRepo', {
+                url,
+                port: port ? Number(port) : undefined,
+                dockerfilePath:
+                  path ||
+                  (directory ? directory.replace(/\/+$/, '') + '/Dockerfile.kavyr' : undefined),
+              });
+              await refresh(d.id);
             });
-            await refresh(d.id);
-          });
-        }}
-      >
-        <label>
-          Public GitHub repository
-          <input
-            type="url"
-            required
-            placeholder="https://github.com/owner/application"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-        </label>
-        <details>
-          <summary>Build overrides</summary>
+          }}
+        >
           <label>
-            Container port
+            Public GitHub repository
             <input
-              type="number"
-              min="1"
-              max="65535"
-              value={port}
-              onChange={(e) => setPort(e.target.value)}
+              type="url"
+              required
+              placeholder="https://github.com/owner/application"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
             />
           </label>
-          <label>
-            Dockerfile path
-            <input value={path} onChange={(e) => setPath(e.target.value)} />
-          </label>
-        </details>
-        <button>Deploy repository</button>
-      </form>
+          <details>
+            <summary>Build overrides</summary>
+            <label>
+              Container port
+              <input
+                type="number"
+                min="1"
+                max="65535"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+              />
+            </label>
+            <label>
+              Application directory
+              <input
+                placeholder="apps/web"
+                disabled={!!path}
+                value={directory}
+                onChange={(e) => setDirectory(e.target.value)}
+              />
+            </label>
+            <label>
+              Dockerfile path
+              <input
+                disabled={!!directory}
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+              />
+            </label>
+          </details>
+          <button>Deploy repository</button>
+        </form>
+      )}
       <button
         onClick={() => run('Listing projects', async () => setApps(await operation('catalog')))}
       >
@@ -165,6 +190,12 @@ export function RepositoryDeploy({ operation }: { operation: Operation }) {
         <>
           <h3>{detail.source.repoUrl || 'Application'}</h3>
           <p>{detail.status}</p>
+          {detail.usage && (
+            <p>
+              {(detail.usage.memoryBytes / 1048576).toFixed(1)} MiB memory ·{' '}
+              {(detail.usage.cpuNs / 1e9).toFixed(2)} cumulative CPU seconds
+            </p>
+          )}
           <button onClick={() => run('Refreshing deployment', () => refresh(detail.id))}>
             Refresh deployment
           </button>

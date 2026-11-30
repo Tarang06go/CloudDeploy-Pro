@@ -102,3 +102,23 @@ test('refuses to overwrite a repository-owned recipe', () =>
     await assert.rejects(generateDockerfile(root, () => {}));
     assert.equal(await readFile(join(root, 'Dockerfile.kavyr'), 'utf8'), 'keep');
   }));
+test('selects a workspace application and installs dependencies at the lockfile root', () =>
+  fixture(
+    {
+      'package.json': '{"workspaces":["apps/*"]}',
+      'package-lock.json': '{}',
+      'apps/ui/package.json': '{"scripts":{"build":"vite build"},"dependencies":{"vite":"6"}}',
+      'apps/api/package.json': '{"scripts":{"start":"node index.js"}}',
+    },
+    async (root) => {
+      await assert.rejects(
+        generateDockerfile(root, () => {}),
+        /Multiple applications/
+      );
+      const path = await generateDockerfile(root, () => {}, {}, 'apps/ui');
+      assert.equal(path, 'Dockerfile.kavyr');
+      const recipe = await readFile(join(root, path), 'utf8');
+      assert.match(recipe, /RUN npm ci\nWORKDIR \/app\/apps\/ui/);
+      assert.match(recipe, /COPY --from=build \/app\/apps\/ui\/dist/);
+    }
+  ));

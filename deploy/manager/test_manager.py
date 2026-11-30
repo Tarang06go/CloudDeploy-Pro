@@ -112,6 +112,13 @@ class LifecycleTests(unittest.TestCase):
         with patch.object(c.table,"get_item",return_value={"Item":{"used":6}}):
             self.assertEqual(c.guest(s,"actor",{"action":"deploy"},115)["statusCode"],429)
 
+    def test_repository_controls_require_administrator(self):
+        state=dict(launched(),phase="ready",checked=110)
+        with patch.object(c.table,"get_item",return_value={}),patch.object(c,"host_command") as dispatch:
+            for action in ("deployRepo","appDetails","restoreRelease","envKey","updateEnv"):
+                self.assertEqual(c.guest(state,"guest",{"action":action},115)["statusCode"],403)
+            dispatch.assert_not_called()
+
     def test_expiry_removes_workloads_without_browser(self):
         s=launched()
         with patch.object(c,"stack",return_value=None),patch.object(c,"delete_owned_bucket",return_value=True),patch.object(c,"ssm"):

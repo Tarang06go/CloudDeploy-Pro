@@ -186,7 +186,11 @@ export class LocalBuilder implements Builder {
 
       // 3. Find the Dockerfile.
       const candidates = request.dockerfilePath ? [] : await findDockerfiles(source);
-      const dockerfilePath = request.dockerfilePath
+      const selectedApp = request.dockerfilePath && posix.basename(request.dockerfilePath)==="Dockerfile.kavyr" && !(await lstat(join(source,request.dockerfilePath)).catch(()=>null));
+      if (selectedApp) await this.checkContext(source,posix.dirname(request.dockerfilePath!));
+      const dockerfilePath = selectedApp
+        ? await generateDockerfile(source,onLog,request.env,posix.dirname(request.dockerfilePath!))
+        : request.dockerfilePath
         ? await this.checkDockerfile(source, request.dockerfilePath)
         : candidates.length ? chooseDockerfile(candidates, repoUrl) : await generateDockerfile(source,onLog,request.env);
       const contextPath = posix.dirname(dockerfilePath);
@@ -218,7 +222,7 @@ export class LocalBuilder implements Builder {
     }
   }
 
-  /** The first compose file at the repository root that is a regular file. */
+  /** The final image also includes ports inherited from base images. */
   private async imagePort(image:string,signal:AbortSignal):Promise<number|null> {
     const ports=await run("docker",["image","inspect","--format","{{json .Config.ExposedPorts}}",image],{signal,timeoutMs:10000,env:{DOCKER_HOST:"unix://"+this.options.socketPath}});
     const tcp=Object.keys(JSON.parse(ports)??{}).filter(p=>/^\d+\/tcp$/.test(p));
@@ -454,7 +458,7 @@ export class LocalBuilder implements Builder {
     ];
     let output = "";
     try {
-      await run("docker", args, {
+      const build = () => run("docker", args, {
         signal,
         timeoutMs: 24 * 60 * 60_000, // the build timeout comes from `signal`
         env: { DOCKER_HOST: `unix://${this.options.isolatedSocket ?? this.options.socketPath}`, DOCKER_CLI_HINTS: "false" },
@@ -463,6 +467,13 @@ export class LocalBuilder implements Builder {
           onLog(text);
         },
       });
+      try { await build(); } catch(error) {
+        if(signal.aborted || !/failed to (resolve source metadata|fetch anonymous token)/i.test(output) ||
+          !/i\/o timeout|connection reset|502 Bad Gateway|503 Service Unavailable/i.test(output)) throw error;
+        onLog("==> Registry connection failed before the build; retrying once.\n");
+        output="";
+        await build();
+      }
       if (this.options.isolatedSocket) {
         const dir=await mkdtemp(join(this.options.workDir,"image-"));
         try {
