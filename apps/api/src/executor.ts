@@ -28,6 +28,7 @@ const runtime = new LocalRuntime({
   cpus: config.APP_CPUS,
 });
 const builder = new LocalBuilder({
+  isolatedSocket: process.env.KAVYR_BUILD_SOCKET || undefined,
   socketPath: config.DOCKER_SOCKET,
   workDir: config.BUILD_WORK_DIR,
   trustedRepositories: (process.env.TRUSTED_REPOSITORIES ?? "").split(",").map(x => x.trim()).filter(Boolean),

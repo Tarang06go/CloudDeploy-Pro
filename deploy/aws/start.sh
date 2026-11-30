@@ -22,6 +22,11 @@ export APP_MEMORY_MB=256 MAX_PROJECTS=5 DATABASE_POOL_MAX=5 AUTO_STOP_IDLE_MINUT
 export APP_DOMAIN="$DOMAIN" APP_PUBLIC_HOST=localhost WEB_ORIGIN=http://localhost:3000 SECURE_COOKIES=false
 export NEXT_PUBLIC_API_BASE_URL=/api
 files=(-f docker-compose.yaml)
+if [[ "$STACK_NAME" == kavyr-demo-*-host ]]; then
+  bash deploy/aws/install-builder.sh
+  export KAVYR_BUILDER_SOCKET="/run/user/$(id -u kavyr-build)/docker.sock"
+  files+=(-f deploy/aws/compose.builder.yaml)
+fi
 if [[ -n "$DOMAIN" ]]; then
   export APP_PUBLIC_HOST="$DOMAIN" WEB_ORIGIN="https://$DOMAIN" SECURE_COOKIES=true
   files+=(-f deploy/aws/compose.proxy.yaml)

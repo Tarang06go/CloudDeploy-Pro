@@ -244,7 +244,7 @@ def guest(s, subject, body, now, admin=False):
         if invocation["Status"]=="Success":
             return reply(200,{"status":"Success","data":json.loads(invocation["StandardOutputContent"])})
         return reply(200,{"status":invocation["Status"]})
-    admin_action=action in ("catalog","startApp","stopApp","setProbe","redeployApp")
+    admin_action=action in ("catalog","startApp","stopApp","setProbe","redeployApp","deployRepo","appDetails","restoreRelease","envKey","updateEnv")
     if admin_action and not admin:
         return reply(403,{"message":"Administrator access required."})
     if not admin_action and action not in ("inspect","deploy","rollback","submit","dispatch","job"):
@@ -253,7 +253,7 @@ def guest(s, subject, body, now, admin=False):
         return reply(429,{"message":"Wait before submitting another operation."})
     if entry.get("commandId") and result(s["instance"],entry["commandId"])["Status"] in ("Pending","InProgress","Delayed"):
         return reply(409,{"message":"Your previous operation is still running."})
-    cost=action in ("deploy","rollback","submit","startApp","redeployApp")
+    cost=action in ("deploy","rollback","submit","startApp","redeployApp","deployRepo","restoreRelease")
     if cost and entry.get("used",0)>=6:
         return reply(429,{"message":"Session operation quota reached."})
     if int(entry.get("calls",0))>=180:

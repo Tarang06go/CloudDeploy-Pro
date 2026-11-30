@@ -20,6 +20,7 @@ import {
 } from "./compose.js";
 import { chooseDockerfile, findDockerfiles, parseExposedPort } from "./dockerfile.js";
 import { DockerEngine } from "./docker-engine.js";
+import { generateDockerfile } from "./autobuild.js";
 import {
   appName,
   DeployError,
@@ -30,6 +31,7 @@ import {
 } from "./types.js";
 
 export interface LocalBuilderOptions {
+  isolatedSocket?: string;
   trustedRepositories?: string[];
   /** Docker or Podman API socket that runs the build. */
   socketPath: string;
@@ -84,11 +86,11 @@ function run(
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      stdout += chunk;
+      stdout = (stdout + chunk).slice(-65536);
       options.onOutput?.(chunk);
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
+      stderr = (stderr + chunk).slice(-65536);
       options.onOutput?.(chunk);
     });
     child.on("error", reject);
@@ -118,7 +120,10 @@ export class LocalBuilder implements Builder {
 
   async build(request: BuildRequest): Promise<BuildResult> {
     const { repoUrl, branch, signal, onLog } = request;
-    if (this.options.trustedRepositories && !this.options.trustedRepositories.some(url => url.toLowerCase() === repoUrl.toLowerCase())) throw new DeployError("Repository is not on the operator allowlist.");
+    if (this.options.isolatedSocket) {
+      const info = await run("docker",["info","--format","{{json .SecurityOptions}}"],{signal,timeoutMs:10000,env:{DOCKER_HOST:"unix://"+this.options.isolatedSocket}});
+      if (!JSON.parse(info).includes("name=rootless")) throw new DeployError("The isolated build daemon must be rootless.");
+    } else if (this.options.trustedRepositories && !this.options.trustedRepositories.some(url => url.toLowerCase() === repoUrl.toLowerCase())) throw new DeployError("This host has no isolated builder. Enable the isolated build service to deploy additional repositories.");
     await mkdir(this.options.workDir, { recursive: true });
     const workDir = await mkdtemp(join(this.options.workDir, "build-"));
     const source = join(workDir, "src");
@@ -178,9 +183,10 @@ export class LocalBuilder implements Builder {
       }
 
       // 3. Find the Dockerfile.
+      const candidates = request.dockerfilePath ? [] : await findDockerfiles(source);
       const dockerfilePath = request.dockerfilePath
         ? await this.checkDockerfile(source, request.dockerfilePath)
-        : chooseDockerfile(await findDockerfiles(source), repoUrl);
+        : candidates.length ? chooseDockerfile(candidates, repoUrl) : await generateDockerfile(source,onLog,request.env);
       const contextPath = posix.dirname(dockerfilePath);
       const dockerfileName = posix.basename(dockerfilePath);
       const contextDir = join(source, ...contextPath.split("/"));
@@ -426,12 +432,21 @@ export class LocalBuilder implements Builder {
       await run("docker", args, {
         signal,
         timeoutMs: 24 * 60 * 60_000, // the build timeout comes from `signal`
-        env: { DOCKER_HOST: `unix://${this.options.socketPath}`, DOCKER_CLI_HINTS: "false" },
+        env: { DOCKER_HOST: `unix://${this.options.isolatedSocket ?? this.options.socketPath}`, DOCKER_CLI_HINTS: "false" },
         onOutput: (text) => {
           output = (output + text).slice(-8_192);
           onLog(text);
         },
       });
+      if (this.options.isolatedSocket) {
+        const dir=await mkdtemp(join(this.options.workDir,"image-"));
+        try {
+          const archive=join(dir,"app.tar");
+          await run("docker",["save","-o",archive,tag],{signal,timeoutMs:120000,env:{DOCKER_HOST:"unix://"+this.options.isolatedSocket}});
+          if ((await stat(archive)).size>1024*1024*1024) throw new DeployError("Application image exceeds 1 GiB.");
+          await run("docker",["load","-i",archive],{signal,timeoutMs:120000,env:{DOCKER_HOST:"unix://"+this.options.socketPath}});
+        } finally { await rm(dir,{recursive:true,force:true}); }
+      }
     } catch (error) {
       if (signal.aborted) throw error;
       // BuildKit ends a failed build with "ERROR: failed to build: …".

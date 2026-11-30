@@ -20,4 +20,7 @@ case "$1" in
   probe|guest|admin) ;;
   *) exit 2 ;;
 esac
+if [[ "$1" == admin ]] && [[ $(printf '%s' "$2" | tr '_-' '/+' | base64 -d | jq -r '.action') == appDetails ]]; then
+  exec bash deploy/manager/public-url.sh "$2"
+fi
 exec docker compose exec -T api node --input-type=module - "$1" "$2" < deploy/manager/host.mjs

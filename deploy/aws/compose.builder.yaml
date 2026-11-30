@@ -1,0 +1,6 @@
+services:
+  executor:
+    environment:
+      KAVYR_BUILD_SOCKET: /run/kavyr/build.sock
+    volumes:
+      - ${KAVYR_BUILDER_SOCKET:?isolated Docker socket required}:/run/kavyr/build.sock

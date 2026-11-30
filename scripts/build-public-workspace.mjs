@@ -15,6 +15,7 @@ try {
   await cp(join(web, 'src/lib'), join(dir, 'src/lib'), { recursive: true });
   await cp(join(web, 'src/app/public-workspace.tsx'), join(app, 'public-workspace.tsx'));
   await cp(join(web, 'src/app/cloud-client.ts'), join(app, 'cloud-client.ts'));
+  await cp(join(web, 'src/app/repository-deploy.tsx'), join(app, 'repository-deploy.tsx'));
   await cp(join(web, 'tsconfig.json'), join(dir, 'tsconfig.json'));
   await cp(join(web, 'package.json'), join(dir, 'package.json'));
   await mkdir(join(dir, 'public'), { recursive: true });

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import {RepositoryDeploy} from './repository-deploy';
 import { configured, finishLogin, request, signedIn, signIn, signOut } from './cloud-client';
 
 type Environment = {
@@ -40,7 +41,10 @@ async function runOperation(action: string, input: object) {
   for (let i = 0; i < 40; i++) {
     await wait(2400);
     const res = await request('/guest', { action: 'result', command });
-    if (res.status === 'Success') return res.data;
+    if (res.status === 'Success') {
+      if(res.data?.operationError) throw Error(res.data.operationError);
+      return res.data;
+    }
     if (!['Pending', 'InProgress', 'Delayed'].includes(res.status))
       throw Error('The host reported ' + res.status + '.');
   }
@@ -424,6 +428,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
               <>
                 {section === 'Applications' && (
                   <>
+                    {env?.role==='administrator' && <RepositoryDeploy operation={operation}/>}
                     <p>Thumbnail reference client · approved Docker image</p>
                     <p>{data?.application?.status || 'No application loaded'}</p>
                     <button disabled={!!busy} onClick={() => appAction('deploy')}>

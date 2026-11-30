@@ -1,5 +1,12 @@
 // This fixed SSM document adapter exposes an allowlisted reference image. All credentials stay on the host.
 import { get } from 'node:http';
+import {
+  generateKeyPairSync,
+  createPublicKey,
+  privateDecrypt,
+  createDecipheriv,
+} from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 const [, , mode, encoded] = process.argv;
 const { actor, action, input = {} } = JSON.parse(Buffer.from(encoded, 'base64url').toString());
 const base = 'http://api:3001';
@@ -16,7 +23,10 @@ async function api(path, body, method) {
     headers: { cookie, 'content-type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!r.ok) throw Error('Platform returned ' + r.status);
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw Error(detail.error?.message || 'Platform returned ' + r.status);
+  }
   return r.json();
 }
 const image = 'localhost/clouddeploy-pro-medialab:demo';
@@ -58,6 +68,45 @@ async function run() {
     };
   }
   if (mode === 'admin') {
+    if (action === 'envKey' || action === 'updateEnv') {
+      const file = '/tmp/kavyr-env-key.pem';
+      let pem;
+      try {
+        pem = readFileSync(file);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+        writeFileSync(file, privateKey.export({ format: 'pem', type: 'pkcs8' }), {
+          mode: 0o600,
+          flag: 'wx',
+        });
+        pem = readFileSync(file);
+      }
+      if (action === 'envKey') return createPublicKey(pem).export({ format: 'jwk' });
+      if (!projects.some((p) => p.id === input.id && p.source.type === 'repo'))
+        throw Error('Unknown repository project');
+      const decode = (x) => Buffer.from(x, 'base64');
+      const key = privateDecrypt({ key: pem, oaepHash: 'sha256' }, decode(input.key));
+      const encrypted = decode(input.data),
+        cipher = createDecipheriv('aes-256-gcm', key, decode(input.iv));
+      cipher.setAuthTag(encrypted.subarray(-16));
+      const env = JSON.parse(
+        Buffer.concat([cipher.update(encrypted.subarray(0, -16)), cipher.final()]).toString()
+      );
+      await api('/projects/' + input.id, { env }, 'PATCH');
+      return { saved: true };
+    }
+    if (action === 'deployRepo') {
+      const result = await api('/projects', {
+        source: {
+          type: 'repo',
+          repoUrl: input.url,
+          ...(input.dockerfilePath ? { dockerfilePath: input.dockerfilePath } : {}),
+        },
+        ...(input.port ? { containerPort: input.port } : {}),
+      });
+      return { id: result.project.id, deployment: result.deployment.id };
+    }
     if (action === 'catalog')
       return projects.map(({ id, name, status, healthCheckPath }) => ({
         id,
@@ -68,6 +117,36 @@ async function run() {
     const app = projects.find((p) => p.id === input.id);
     if (!app) throw Error('Unknown project');
     const path = '/projects/' + app.id;
+    if (action === 'appDetails') {
+      const { deployments } = await api(path + '/deployments');
+      const latest = deployments[0];
+      const build = latest ? await api('/deployments/' + latest.id + '/logs') : null;
+      const runtime = app.liveDeployment
+        ? await api(path + '/logs?tail=30').catch(() => null)
+        : null;
+      return {
+        id: app.id,
+        source: app.source,
+        status: app.status,
+        envKeys: Object.keys(app.env || {}),
+        hostname:
+          app.liveDeployment && app.source.type === 'repo' ? new URL(app.url).hostname : null,
+        buildLog: build?.log?.slice(-4500),
+        runtimeLog: runtime?.log?.slice(-1800),
+        releases: deployments
+          .slice(0, 8)
+          .map(({ id, status, commitSha, failureReason }) => ({
+            id,
+            status,
+            commitSha,
+            failureReason: failureReason?.slice(0, 300),
+          })),
+      };
+    }
+    if (action === 'restoreRelease') {
+      await api(path + '/rollback', { deploymentId: input.release });
+      return { accepted: true };
+    }
     if (
       action === 'setProbe' &&
       typeof input.path === 'string' &&
@@ -156,4 +235,16 @@ async function run() {
   if (action === 'job') return api(path + '/jobs/' + input.id);
   throw Error('Unknown action');
 }
-console.log(JSON.stringify(await run()));
+try {
+  console.log(JSON.stringify(await run()));
+} catch (error) {
+  if (mode !== 'admin') throw error;
+  console.log(
+    JSON.stringify({
+      operationError:
+        action === 'updateEnv'
+          ? 'Environment update failed. Check variable names and retry.'
+          : String(error.message).slice(0, 350),
+    })
+  );
+}
