@@ -18,6 +18,21 @@ Sign in to the [workspace](https://tarang06go.github.io/CloudDeploy-Pro/workspac
 
 Kavyr uses a repository's Compose file or Dockerfile first, then generates a recipe for supported Node, React/Vite, Next.js, Python, Java or static web apps. Build overrides select an application directory, Dockerfile or port. Use the environment editor for runtime configuration and redeploy to apply it. [Supported layouts, isolation and troubleshooting](docs/ENVIRONMENTS.md#repository-applications)
 
+### Live AWS acceptance run, November 30, 2026
+
+An administrator deployed all four repositories from the hosted dashboard in Sydney. Edge received HTTP 200 and rendered each application through its own temporary HTTPS URL. Times below run from release creation to completion, rounded to the nearest second.
+
+| Repository | Commit | Build path | Time |
+|---|---|---|---:|
+| [render-examples/flask-hello-world](https://github.com/render-examples/flask-hello-world/tree/facfc73c4) | `facfc73c4` | Generated Flask / Gunicorn recipe | 22 s |
+| [render-examples/express-hello-world](https://github.com/render-examples/express-hello-world/tree/039c34770) | `039c34770` | Generated Express recipe | 34 s |
+| [SafdarJamal/vite-template-react](https://github.com/SafdarJamal/vite-template-react/tree/480dc9128) | `480dc9128` | Generated Vite build and static server | 34 s |
+| [docker/welcome-to-docker](https://github.com/docker/welcome-to-docker/tree/68c1b9f87) | `68c1b9f87` | Repository Dockerfile | 539 s |
+
+Flask redeployed in 13 seconds with a new environment variable. Rollback took 6 seconds and restored the previous configuration. The same public URL served the app after both changes. Mobile Edge ran the Vite app and incremented its counter. An invited guest received HTTP 403 for all five administrator repository operations. The remaining framework recipes have local test coverage; this run exercised the four repositories above.
+
+![A live Vite release in the hosted Kavyr Applications dashboard](docs/images/hosted-repository.png)
+
 ## Run the demo
 
 On Windows, run `.\scripts\up.ps1` from the repository in PowerShell, including after a restart. The launcher checks Docker as the default Ubuntu WSL user. If the native engine is unavailable, it starts its systemd service and repairs missing Docker group membership for a group-owned socket. On Docker Desktop installations, enable Ubuntu WSL integration. The launcher reuses this checkout’s Compose project, volumes and existing `.env` and keeps WSL awake. Docker group membership grants administrative access to that engine.

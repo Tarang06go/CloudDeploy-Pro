@@ -25,7 +25,10 @@ export function RepositoryDeploy({
   const [url, setUrl] = useState(''),
     [port, setPort] = useState(''),
     [path, setPath] = useState(''),
-    [directory, setDirectory] = useState('');
+    [directory, setDirectory] = useState(''),
+    [appName, setAppName] = useState(''),
+    [branch, setBranch] = useState(''),
+    [service, setService] = useState('');
   const [detail, setDetail] = useState<Details | null>(null),
     [apps, setApps] = useState<{ id: string; name: string }[]>([]);
   const [env, setEnv] = useState(''),
@@ -124,6 +127,9 @@ export function RepositoryDeploy({
             void run('Submitting deployment', async () => {
               const d = await operation('deployRepo', {
                 url,
+                name: appName || undefined,
+                branch: branch || undefined,
+                composeService: service || undefined,
                 port: port ? Number(port) : undefined,
                 dockerfilePath:
                   path ||
@@ -145,6 +151,26 @@ export function RepositoryDeploy({
           </label>
           <details>
             <summary>Build overrides</summary>
+            <label>
+              Application name
+              <input value={appName} onChange={(e) => setAppName(e.target.value)} />
+            </label>
+            <label>
+              Git branch
+              <input
+                placeholder="Repository default"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+              />
+            </label>
+            <label>
+              Public Compose service
+              <input
+                placeholder="Automatically detected"
+                value={service}
+                onChange={(e) => setService(e.target.value)}
+              />
+            </label>
             <label>
               Container port
               <input

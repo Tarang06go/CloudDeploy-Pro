@@ -193,7 +193,7 @@ export class LocalBuilder implements Builder {
         : request.dockerfilePath
         ? await this.checkDockerfile(source, request.dockerfilePath)
         : candidates.length ? chooseDockerfile(candidates, repoUrl) : await generateDockerfile(source,onLog,request.env);
-      const contextPath = posix.dirname(dockerfilePath);
+      let contextPath = posix.dirname(dockerfilePath);
       const dockerfileName = posix.basename(dockerfilePath);
       const contextDir = join(source, ...contextPath.split("/"));
       onLog(
@@ -211,7 +211,15 @@ export class LocalBuilder implements Builder {
       // 5. Build.
       const image = `localhost/${appName(request.projectId)}:${request.deploymentId.slice(0, 12)}`;
       onLog(`==> Building image ${image}\n`);
-      await this.buildContext(contextDir, dockerfileName, image, signal, onLog);
+      try {
+        await this.buildContext(contextDir, dockerfileName, image, signal, onLog);
+      } catch(error) {
+        if(signal.aborted || contextPath==="." || !(error instanceof DeployError) ||
+           !/failed to calculate checksum|not found in build context|excluded by .dockerignore/i.test(error.reason)) throw error;
+        onLog("==> A COPY source was missing from the application directory. Retrying with the repository root as the build context.\n");
+        await this.buildContext(source,dockerfilePath,image,signal,onLog);
+        contextPath=".";
+      }
       onLog(`==> Built ${image}\n`);
 
       const port = exposedPort ?? await this.imagePort(image,signal);

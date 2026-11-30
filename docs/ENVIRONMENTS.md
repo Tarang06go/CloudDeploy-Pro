@@ -52,7 +52,7 @@ The Applications page sends an administrator-authorized command through the exis
 
 | Input | Deployment behavior |
 |---|---|
-| Root Compose file | Parses the supported services, builds, ports and named volumes. Use the private operator configuration for a public-service override. Stateful Compose releases replace their services. |
+| Root Compose file | Parses the supported services, builds, ports and named volumes. Select the public service under Applications → Build overrides. Stateful Compose releases replace their services. |
 | Dockerfile or Containerfile | Honors stages and build context. An explicit port, EXPOSE or a single inherited TCP port identifies the HTTP listener. |
 | Node / Express / Next.js | Uses the lockfile to choose the installer, runs the build script when present, then the start script or a conventional Node entry file. |
 | Vite / Create React App | Runs the build script, then serves the dist or build directory with SPA fallback. |

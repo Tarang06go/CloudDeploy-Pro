@@ -104,11 +104,43 @@ async function run() {
       return { saved: true };
     }
     if (action === 'deployRepo') {
+      const url = String(input.url ?? '')
+        .trim()
+        .replace(/\/$/, '')
+        .replace(/\.git$/i, '');
+      if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/i.test(url))
+        throw Error('Enter a public HTTPS GitHub repository URL.');
+      const matches = projects.filter(
+        (p) =>
+          p.source.type === 'repo' &&
+          p.source.repoUrl.toLowerCase() === url.toLowerCase() &&
+          (!input.name || p.name === input.name)
+      );
+      if (matches.length > 1)
+        throw Error(
+          'Several applications use this repository. Choose an application name under Build overrides.'
+        );
+      const options = {
+        ...(input.branch ? { branch: input.branch } : {}),
+        ...(input.composeService ? { composeService: input.composeService } : {}),
+        ...(input.dockerfilePath ? { dockerfilePath: input.dockerfilePath } : {}),
+      };
+      if (matches.length === 1) {
+        const app = matches[0],
+          route = '/projects/' + app.id;
+        if (['building', 'pending', 'deploying'].includes(app.status))
+          return { id: app.id, deployment: app.latestDeployment?.id };
+        const changes = { ...options, ...(input.port ? { containerPort: input.port } : {}) };
+        if (Object.keys(changes).length) await api(route, changes, 'PATCH');
+        const release = await api(route + '/deployments', {});
+        return { id: app.id, deployment: release.id };
+      }
       const result = await api('/projects', {
+        ...(input.name ? { name: input.name } : {}),
         source: {
           type: 'repo',
-          repoUrl: input.url,
-          ...(input.dockerfilePath ? { dockerfilePath: input.dockerfilePath } : {}),
+          repoUrl: url,
+          ...options,
         },
         ...(input.port ? { containerPort: input.port } : {}),
       });
