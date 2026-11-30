@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import {RepositoryDeploy} from './repository-deploy';
+import { RepositoryDeploy } from './repository-deploy';
 import { configured, finishLogin, request, signedIn, signIn, signOut } from './cloud-client';
 
 type Environment = {
@@ -31,18 +31,18 @@ const notes: Record<string, string> = {
 };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let pendingOperation: Promise<unknown> = Promise.resolve();
-function operation(action: string, input: object = {}) {
-  const next = pendingOperation.then(() => runOperation(action, input));
+function operation(action: string, input: object = {}, reference = false) {
+  const next = pendingOperation.then(() => runOperation(action, input, reference));
   pendingOperation = next.catch(() => undefined);
   return next;
 }
-async function runOperation(action: string, input: object) {
-  const { command } = await request('/guest', { action, input });
+async function runOperation(action: string, input: object, reference: boolean) {
+  const { command } = await request('/guest', { action, input, reference });
   for (let i = 0; i < 40; i++) {
     await wait(2400);
     const res = await request('/guest', { action: 'result', command });
     if (res.status === 'Success') {
-      if(res.data?.operationError) throw Error(res.data.operationError);
+      if (res.data?.operationError) throw Error(res.data.operationError);
       return res.data;
     }
     if (!['Pending', 'InProgress', 'Delayed'].includes(res.status))
@@ -77,6 +77,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
       setCatalog(await operation('catalog'));
     });
   }
+  const reference = section === 'Compute' && env?.role === 'administrator';
   useEffect(() => {
     let active = true;
     async function refresh() {
@@ -122,7 +123,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
   useEffect(() => {
     let active = true;
     if (ready) {
-      operation('inspect')
+      operation('inspect', {}, reference)
         .then((value) => {
           if (active) {
             const id = new URLSearchParams(location.search).get('application');
@@ -140,7 +141,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
     return () => {
       active = false;
     };
-  }, [ready]);
+  }, [ready, reference]);
   async function perform(label: string, fn: () => Promise<void>) {
     setBusy(label);
     setError('');
@@ -152,7 +153,8 @@ export default function PublicWorkspace({ section }: { section: string }) {
       setBusy('');
     }
   }
-  const load = () => perform('Reading session', async () => setData(await operation('inspect')));
+  const load = () =>
+    perform('Reading session', async () => setData(await operation('inspect', {}, reference)));
   const manage = (action: string) =>
     perform('Updating environment', async () => {
       setEnv(await request('/environment', { action, minutes, consent, confirm: name }));
@@ -170,7 +172,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
 
   async function receiveThumbnail(id: string) {
     for (let i = 0; i < 25; i++) {
-      const job = await operation('job', { id });
+      const job = await operation('job', { id }, reference);
       setMeta(job.status + ' · ' + job.attempts + ' attempts');
       if (job.status === 'completed') {
         if (!job.downloadUrl) throw Error('The completed job has no download URL.');
@@ -207,19 +209,23 @@ export default function PublicWorkspace({ section }: { section: string }) {
       const digest = new Uint8Array(
         await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
       );
-      const job = await operation('submit', {
-        key: crypto.randomUUID(),
-        sha256: Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join(''),
-        type: file.type,
-        size: file.size,
-      });
+      const job = await operation(
+        'submit',
+        {
+          key: crypto.randomUUID(),
+          sha256: Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join(''),
+          type: file.type,
+          size: file.size,
+        },
+        reference
+      );
       if (job.uploadUrl) {
         const form = new FormData();
         for (const [k, v] of Object.entries(job.uploadFields)) form.append(k, String(v));
         form.append('file', file);
         if (!(await fetch(job.uploadUrl, { method: 'POST', body: form })).ok)
           throw Error('Upload failed.');
-        await operation('dispatch', { id: job.jobId });
+        await operation('dispatch', { id: job.jobId }, reference);
       }
       await receiveThumbnail(job.jobId);
     });
@@ -238,7 +244,11 @@ export default function PublicWorkspace({ section }: { section: string }) {
           <div>
             <small className="cap">Sydney / public workspace</small>
             <h1>{section === 'Overview' ? 'Workspace overview' : section}</h1>
-            <p className="intro">{section==='Applications' && env?.role==='administrator' ? 'Deploy a public GitHub repository and manage its live release.' : notes[section]}</p>
+            <p className="intro">
+              {section === 'Applications' && env?.role === 'administrator'
+                ? 'Deploy a public GitHub repository and manage its live release.'
+                : notes[section]}
+            </p>
           </div>
           <span className="cloud-state">{label}</span>
         </div>
@@ -413,7 +423,9 @@ export default function PublicWorkspace({ section }: { section: string }) {
                   : section === 'Deployments'
                     ? 'Release timeline'
                     : section === 'Applications'
-                      ? env?.role==='administrator' ? 'Applications' : 'Approved applications'
+                      ? env?.role === 'administrator'
+                        ? 'Applications'
+                        : 'Approved applications'
                       : 'Container samples'}
               </h2>
               {ready && (
@@ -426,8 +438,14 @@ export default function PublicWorkspace({ section }: { section: string }) {
               <p>Live {section.toLowerCase()} requires an active, authenticated cloud session.</p>
             ) : (
               <>
-                {env?.role==='administrator' && ['Applications','Deployments','Observability'].includes(section) && <RepositoryDeploy operation={operation} section={section}/>}
-                {section === 'Applications' && (
+                {env?.role === 'administrator' &&
+                  ['Applications', 'Deployments', 'Observability'].includes(section) && (
+                    <RepositoryDeploy operation={operation} section={section} />
+                  )}
+                {section === 'Applications' && env?.role === 'administrator' && (
+                  <Link href="/compute">Open thumbnail playground</Link>
+                )}
+                {section === 'Applications' && env?.role !== 'administrator' && (
                   <>
                     <p>Thumbnail reference client · approved Docker image</p>
                     <p>{data?.application?.status || 'No application loaded'}</p>

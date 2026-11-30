@@ -8,7 +8,12 @@ import {
 } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 const [, , mode, encoded] = process.argv;
-const { actor, action, input = {} } = JSON.parse(Buffer.from(encoded, 'base64url').toString());
+const {
+  actor,
+  action,
+  input = {},
+  reference = false,
+} = JSON.parse(Buffer.from(encoded, 'base64url').toString());
 const base = 'http://api:3001';
 const login = await fetch(base + '/auth/login', {
   method: 'POST',
@@ -172,7 +177,9 @@ async function run() {
     return { accepted: true };
   }
   if (mode !== 'guest' || !/^([a-f0-9]{20})$/.test(actor)) throw Error('Invalid identity');
-  const name = 'guest-' + actor;
+  if (reference && !['inspect', 'submit', 'dispatch', 'job'].includes(action))
+    throw Error('Unsupported reference client action');
+  const name = reference ? 'medialab' : 'guest-' + actor;
   const p = projects.find((p) => p.name === name);
   if (p && (p.source.type !== 'image' || p.source.image !== image))
     throw Error('Unexpected application source');

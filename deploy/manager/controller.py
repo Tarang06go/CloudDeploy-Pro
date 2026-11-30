@@ -264,6 +264,7 @@ def guest(s, subject, body, now, admin=False):
     entry.update(key,expires=s["expires"]+86400,last=now,used=int(entry.get("used",0))+int(cost),calls=int(entry.get("calls",0))+1)
     # Charge before dispatch. A failed command cannot become an unmetered retry.
     table.put_item(Item=entry)
-    command=host_command(s["instance"],"admin" if admin_action else "guest",{"actor":actor,"action":action,"input":payload})
+    reference = admin and body.get("reference") is True and action in ("inspect","submit","dispatch","job")
+    command=host_command(s["instance"],"admin" if admin_action else "guest",{"actor":actor,"action":action,"input":payload,"reference":reference})
     table.update_item(Key=key,UpdateExpression="SET commandId=:c",ExpressionAttributeValues={":c":command})
     return reply(202,{"command":command})

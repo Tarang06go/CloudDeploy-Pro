@@ -119,6 +119,14 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(c.guest(state,"guest",{"action":action},115)["statusCode"],403)
             dispatch.assert_not_called()
 
+    def test_compute_reference_is_bound_to_an_admin_claim(self):
+        state=dict(launched(),phase="ready",checked=110,instance="test")
+        with patch.object(c.table,"get_item",return_value={}),patch.object(c,"host_command",return_value="cmd") as dispatch:
+            for admin in (False,True):
+                result=c.guest(state,"user",{"action":"inspect","reference":True},115,admin)
+                self.assertEqual(result["statusCode"],202)
+                self.assertEqual(dispatch.call_args.args[-1]["reference"],admin)
+
     def test_expiry_removes_workloads_without_browser(self):
         s=launched()
         with patch.object(c,"stack",return_value=None),patch.object(c,"delete_owned_bucket",return_value=True),patch.object(c,"ssm"):
