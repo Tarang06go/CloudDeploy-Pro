@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 type Operation = (action: string, input?: object) => Promise<any>;
 type Details = {
@@ -23,6 +23,29 @@ export function RepositoryDeploy({ operation }: { operation: Operation }) {
   const [env, setEnv] = useState(''),
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
+  useEffect(() => {
+    if (
+      !detail ||
+      busy ||
+      error ||
+      (!['pending', 'building', 'deploying'].includes(detail.status) &&
+        !(detail.status === 'live' && detail.source.repoUrl && !detail.publicUrl))
+    )
+      return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const next = await operation('appDetails', { id: detail.id });
+        if (active) setDetail(next);
+      } catch (e) {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      }
+    }, 15000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [detail, busy, error, operation]);
   async function run(label: string, fn: () => Promise<void>) {
     setError('');
     setBusy(label);
@@ -164,7 +187,7 @@ export function RepositoryDeploy({ operation }: { operation: Operation }) {
             <p key={r.id}>
               <code>{r.commitSha?.slice(0, 9) || r.id.slice(0, 8)}</code> · {r.status}{' '}
               {r.failureReason}
-              {r.status === 'replaced' && (
+              {r.status === 'superseded' && (
                 <button
                   onClick={() =>
                     run('Rolling back', async () => {

@@ -19,6 +19,15 @@ fi
 grep -qF "$disk $data " /etc/fstab || echo "$disk $data ext4 loop,nosuid,nodev 0 0" >> /etc/fstab
 mountpoint -q "$data" || mount "$data"
 chown "$name:$name" "$data"
+scratch="$base/checkout"
+install -d -m 0700 "$scratch"
+if [[ ! -e "$base/checkout.ext4" ]]; then
+  truncate -s 2G "$base/checkout.new"
+  mkfs.ext4 -q "$base/checkout.new"
+  mv "$base/checkout.new" "$base/checkout.ext4"
+fi
+grep -qF "$base/checkout.ext4 $scratch " /etc/fstab || echo "$base/checkout.ext4 $scratch ext4 loop,nosuid,nodev,noexec 0 0" >> /etc/fstab
+mountpoint -q "$scratch" || mount "$scratch"
 install -d -o "$name" -g "$name" -m 0700 "$base/home/.config/docker"
 chown "$name:$name" "$base/home/.config"
 printf '{"data-root":"%s","dns":["1.1.1.1"],"log-driver":"local"}\n' "$data" > "$base/home/.config/docker/daemon.json"

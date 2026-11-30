@@ -25,7 +25,9 @@ async function api(path, body, method) {
   });
   if (!r.ok) {
     const detail = await r.json().catch(() => ({}));
-    throw Error(detail.error?.message || 'Platform returned ' + r.status);
+    throw Object.assign(Error(detail.error?.message || 'Platform returned ' + r.status), {
+      status: r.status,
+    });
   }
   return r.json();
 }
@@ -120,7 +122,12 @@ async function run() {
     if (action === 'appDetails') {
       const { deployments } = await api(path + '/deployments');
       const latest = deployments[0];
-      const build = latest ? await api('/deployments/' + latest.id + '/logs') : null;
+      const build = latest
+        ? await api('/deployments/' + latest.id + '/logs').catch((e) => {
+            if (e.status === 404) return null;
+            throw e;
+          })
+        : null;
       const runtime = app.liveDeployment
         ? await api(path + '/logs?tail=30').catch(() => null)
         : null;
@@ -133,14 +140,12 @@ async function run() {
           app.liveDeployment && app.source.type === 'repo' ? new URL(app.url).hostname : null,
         buildLog: build?.log?.slice(-4500),
         runtimeLog: runtime?.log?.slice(-1800),
-        releases: deployments
-          .slice(0, 8)
-          .map(({ id, status, commitSha, failureReason }) => ({
-            id,
-            status,
-            commitSha,
-            failureReason: failureReason?.slice(0, 300),
-          })),
+        releases: deployments.slice(0, 8).map(({ id, status, commitSha, failureReason }) => ({
+          id,
+          status,
+          commitSha,
+          failureReason: failureReason?.slice(0, 300),
+        })),
       };
     }
     if (action === 'restoreRelease') {

@@ -449,7 +449,7 @@ export default function PublicWorkspace({ section }: { section: string }) {
                       <p key={d.id}>
                         <code>{d.id.slice(0, 8)}</code> · {d.status} ·{' '}
                         {new Date(d.createdAt).toLocaleString()}{' '}
-                        {d.status === 'replaced' && (
+                        {d.status === 'superseded' && (
                           <button
                             disabled={!!busy}
                             onClick={() => appAction('rollback', { id: d.id })}

@@ -42,6 +42,7 @@ const router = new LocalRouter({
 
 const signingKey = (await pool.query("SELECT value FROM platform_secrets WHERE name='job-signing'")).rows[0].value;
 const controller = new DeploymentController(repository, builder, runtime, router, logger, {
+  maxBuilds: process.env.KAVYR_BUILD_SOCKET ? 1 : undefined,
   projectEnv: projectId => ({CLOUDDEPLOY_PROJECT_ID:projectId,CLOUDDEPLOY_JOB_TOKEN:projectToken(signingKey,projectId),CLOUDDEPLOY_API:"http://jobs-api:8090"}),
   intervalMs: config.CONTROLLER_INTERVAL_MS,
   buildTimeoutMs: config.BUILD_TIMEOUT_SECONDS * 1000,

@@ -6,6 +6,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   stat,
@@ -175,6 +176,7 @@ export class LocalBuilder implements Builder {
       ).trim();
       if (request.commitSha && request.commitSha !== commitSha) throw new DeployError("Unexpected checkout commit");
       onLog(`==> Commit ${commitSha}\n`);
+      if (this.options.isolatedSocket) await this.validateCheckout(source,source);
 
       // 2. A compose file at the root wins, unless the user chose a Dockerfile.
       if (!request.dockerfilePath) {
@@ -208,13 +210,33 @@ export class LocalBuilder implements Builder {
       await this.buildContext(contextDir, dockerfileName, image, signal, onLog);
       onLog(`==> Built ${image}\n`);
 
-      return { image, commitSha, dockerfilePath, contextPath, exposedPort };
+      const port = exposedPort ?? await this.imagePort(image,signal);
+      if(!exposedPort && port)onLog(`==> Using image metadata port ${port}\n`);
+      return { image, commitSha, dockerfilePath, contextPath, exposedPort:port };
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 
   /** The first compose file at the repository root that is a regular file. */
+  private async imagePort(image:string,signal:AbortSignal):Promise<number|null> {
+    const ports=await run("docker",["image","inspect","--format","{{json .Config.ExposedPorts}}",image],{signal,timeoutMs:10000,env:{DOCKER_HOST:"unix://"+this.options.socketPath}});
+    const tcp=Object.keys(JSON.parse(ports)??{}).filter(p=>/^\d+\/tcp$/.test(p));
+    return tcp.length===1?parseInt(tcp[0]!,10):null;
+  }
+  private async validateCheckout(root:string, dir:string):Promise<void> {
+    for(const entry of await readdir(dir,{withFileTypes:true})){
+      if(entry.name===".git")continue;
+      const path=join(dir,entry.name);
+      if(entry.isDirectory())await this.validateCheckout(root,path);
+      else if(entry.isSymbolicLink()){
+        const target=await realpath(path).catch(()=>null);
+        if(!target || !target.startsWith(root+sep) || relative(root,target).split(sep).includes(".git"))
+          throw new DeployError("Unsafe or unresolved repository symlink: "+relative(root,path));
+      }
+    }
+  }
+
   private async findComposeFile(source: string): Promise<string | null> {
     for (const name of COMPOSE_FILE_NAMES) {
       try {
@@ -265,6 +287,9 @@ export class LocalBuilder implements Builder {
     const services: ServiceSpec[] = [];
     for (const service of parsed.services) {
       const { build, publishes, port, image: pulled, copies, ...fields } = service;
+      if (this.options.isolatedSocket && pulled && !/^(docker\.io|ghcr\.io|quay\.io|public\.ecr\.aws)\//.test(pulled)) {
+        throw new DeployError("Compose service "+service.name+" requires an image from a supported public registry or a repository build context.");
+      }
       const rest = { ...fields, httpPort: publishes ? port : null };
       const image = `localhost/${appName(request.projectId)}-${service.name.toLowerCase()}:${request.deploymentId.slice(0, 12)}`;
       if (!build) {
@@ -442,6 +467,8 @@ export class LocalBuilder implements Builder {
         const dir=await mkdtemp(join(this.options.workDir,"image-"));
         try {
           const archive=join(dir,"app.tar");
+          const size=Number(await run("docker",["image","inspect","--format","{{.Size}}",tag],{signal,timeoutMs:10000,env:{DOCKER_HOST:"unix://"+this.options.isolatedSocket}}));
+          if(!Number.isSafeInteger(size) || size>1024*1024*1024) throw new DeployError("Application image exceeds 1 GiB.");
           await run("docker",["save","-o",archive,tag],{signal,timeoutMs:120000,env:{DOCKER_HOST:"unix://"+this.options.isolatedSocket}});
           if ((await stat(archive)).size>1024*1024*1024) throw new DeployError("Application image exceeds 1 GiB.");
           await run("docker",["load","-i",archive],{signal,timeoutMs:120000,env:{DOCKER_HOST:"unix://"+this.options.socketPath}});

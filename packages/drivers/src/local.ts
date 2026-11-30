@@ -105,6 +105,8 @@ export class LocalRuntime implements Runtime {
     return {
       Memory: this.options.memoryMb * 1024 * 1024,
       NanoCpus: Math.round(this.options.cpus * 1e9),
+      CapDrop: ["NET_RAW"],
+      LogConfig: {Type:"json-file",Config:{"max-size":"2m","max-file":"2"}},
     };
   }
 

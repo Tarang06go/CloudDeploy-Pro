@@ -6,12 +6,15 @@ const redirect = () => location.origin + '/CloudDeploy-Pro/workspace/';
 const key = 'kavyr-oauth';
 let token = '';
 let expiry = 0;
+let refreshToken = '';
+let renewing: Promise<void> | undefined;
 let exchange: Promise<void> | undefined;
 export function signedIn() {
-  return !!token && Date.now() < expiry;
+  return !!token && (Date.now() < expiry || !!refreshToken);
 }
 export function signOut() {
   token = '';
+  refreshToken = '';
   expiry = 0;
   location.assign(
     domain + '/logout?' + new URLSearchParams({ client_id: client!, logout_uri: redirect() })
@@ -71,6 +74,7 @@ export async function finishLogin() {
     if (!response.ok) throw Error('Sign-in failed. Please sign in again.');
     const auth = await response.json();
     token = auth.access_token;
+    refreshToken = auth.refresh_token || '';
     expiry = Date.now() + auth.expires_in * 1000;
   })();
   try {
@@ -80,6 +84,35 @@ export async function finishLogin() {
   }
 }
 export async function request(path: string, data?: object, retries = 0): Promise<any> {
+  if (refreshToken && Date.now() >= expiry - 30000) {
+    renewing ??= (async () => {
+      const previous = refreshToken;
+      const response = await fetch(domain + '/oauth2/token', {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: client!,
+          refresh_token: previous,
+        }),
+      });
+      if (!response.ok) {
+        if (response.status === 400 && refreshToken === previous) {
+          token = '';
+          refreshToken = '';
+        }
+        throw Error('Could not renew the session. Please retry or sign in again.');
+      }
+      const auth = await response.json();
+      if (refreshToken === previous) {
+        token = auth.access_token;
+        refreshToken = auth.refresh_token || previous;
+        expiry = Date.now() + auth.expires_in * 1000;
+      }
+    })().finally(() => {
+      renewing = undefined;
+    });
+    await renewing;
+  }
   if (!signedIn()) throw Error('Your session has expired. Sign in again.');
   const response = await fetch(endpoint + path, {
     method: data ? 'POST' : 'GET',
@@ -92,6 +125,7 @@ export async function request(path: string, data?: object, retries = 0): Promise
   });
   if (response.status === 401) {
     token = '';
+    refreshToken = '';
     throw Error('Your session has expired. Sign in again.');
   }
   const out = await response.json();

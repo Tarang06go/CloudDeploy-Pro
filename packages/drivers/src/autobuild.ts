@@ -48,7 +48,7 @@ async function recipe(dir: string, files: Set<string>): Promise<Recipe | undefin
           staticServer +
           'COPY --from=build /app/' +
           output +
-          "/ /usr/share/nginx/html/\nRUN printf 'server { listen 8080; root /usr/share/nginx/html; location / { try_files $uri $uri/ /index.html; } }' > /etc/nginx/conf.d/default.conf",
+          "/ /usr/share/nginx/html/\nUSER root\nRUN printf 'server { listen 8080; root /usr/share/nginx/html; location / { try_files $uri $uri/ /index.html; } }' > /etc/nginx/conf.d/default.conf\nUSER 101",
       };
     }
     const entry = [pkg.main, 'server.js', 'index.js', 'app.js'].find(
